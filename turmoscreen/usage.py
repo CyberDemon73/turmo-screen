@@ -1,6 +1,7 @@
 """Reads Claude Code token usage from its local transcripts (~/.claude/projects/**/*.jsonl)."""
 import json
 import os
+import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -107,7 +108,10 @@ class Stats:
     block_tokens: int = 0
     block_end: float = 0.0
     block_active: bool = False
-    burn_per_min: float = 0.0
+    burn_per_min: float = 0.0      # 15-minute average
+    rate_1m: int = 0               # tokens in the last 60 seconds
+    out_1m: int = 0                # output tokens in the last 60 seconds
+    mix_1m: tuple = (0, 0, 0, 0)   # (in, out, cache_write, cache_read) over the last 15 minutes
     last_context: int = 0
     model: str = ""
     last_time: float = 0.0
@@ -132,6 +136,9 @@ def compute(entries, now):
     bt = 0
     burn = 0
     burn_from = now - 15 * 60
+    min_from = now - 60
+    r1 = o1 = 0
+    mix = [0, 0, 0, 0]
     for ts, i, o, cw, cr, model in entries:
         total = i + o + cw + cr
         d = datetime.fromtimestamp(ts).date()
@@ -151,6 +158,13 @@ def compute(entries, now):
         last = ts
         if ts >= burn_from:
             burn += total
+            mix[0] += i
+            mix[1] += o
+            mix[2] += cw
+            mix[3] += cr
+        if ts >= min_from:
+            r1 += total
+            o1 += o
     if entries:
         ts, i, o, cw, cr, model = entries[-1]
         s.last_time = ts
@@ -161,6 +175,7 @@ def compute(entries, now):
         s.block_tokens = bt
         s.block_end = block_start + 5 * 3600
     s.burn_per_min = burn / 15.0
+    s.rate_1m, s.out_1m, s.mix_1m = r1, o1, tuple(mix)
     return s
 
 
@@ -210,6 +225,10 @@ def _read_oauth():
     return token, (oauth.get("expiresAt") or 0) / 1000
 
 
+def fmt_wait(sec):
+    return f"{sec // 60} min" if sec >= 120 else f"{sec} s"
+
+
 def fetch_limits(timeout=10):
     """Returns (limits, status). Never stores or logs the token, and never refreshes it."""
     import urllib.error
@@ -235,6 +254,12 @@ def fetch_limits(timeout=10):
     except urllib.error.HTTPError as e:
         if e.code in (401, 403):
             return [], "Login not accepted — open Claude Code once to refresh it"
+        if e.code == 429:
+            try:
+                wait = int(e.headers.get("Retry-After") or 0)
+            except ValueError:
+                wait = 0
+            return [], f"Busy, retrying in {fmt_wait(max(60, wait))}" if wait else "Busy (rate limited), retrying soon"
         return [], f"Usage service error {e.code}"
     except Exception as e:
         return [], f"Offline ({type(e).__name__})"
@@ -251,10 +276,12 @@ def fetch_limits(timeout=10):
 
 
 class LimitsWatcher:
-    """Refreshes plan limits in the background every 2 minutes."""
+    """Refreshes plan limits in the background every 2 minutes.
+    After a failure it retries sooner (30 s, then 1, 2, 4 min...) and keeps showing the last good numbers."""
 
     def __init__(self, interval=120):
         self.interval = interval
+        self._fails = 0
         self.limits = []
         self.status = "Not checked yet"
         self.updated = 0.0
@@ -278,15 +305,25 @@ class LimitsWatcher:
 
     def _run(self):
         while True:
+            wait = self.interval
             if self.enabled:
                 limits, status = fetch_limits()
-                if limits or not self.limits:
+                if limits:
                     self.limits = limits
+                    self.updated = time.time()
+                    self._fails = 0
+                else:
+                    if self.limits and time.time() - self.updated > 30 * 60:
+                        self.limits = []  # too old to trust
+                    self._fails += 1
+                    wait = min(self.interval * 4, 30 * 2 ** (self._fails - 1))
+                    m = re.search(r"retrying in (\d+) (min|s)", status)
+                    if m:
+                        wait = max(wait, int(m.group(1)) * (60 if m.group(2) == "min" else 1))
                 self.status = status
-                self.updated = time.time()
             else:
                 self.status = "Turned off"
-            self._wake.wait(self.interval)
+            self._wake.wait(wait)
             self._wake.clear()
 
 

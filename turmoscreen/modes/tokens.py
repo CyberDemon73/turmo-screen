@@ -1,4 +1,6 @@
 """Claude Code monitor: token dashboard, plan limits and a buddy view with the Claude character."""
+import math
+import random
 import time
 from datetime import datetime
 
@@ -15,7 +17,8 @@ ICON_BOX = (16, 8, 144)  # x, y, size
 ICON_BOX_PORTRAIT = (12, 12, 120)
 
 VIEWS = {"dashboard": "Dashboard (tokens)", "limits": "Plan limits", "buddy": "Buddy (big character)",
-         "rotate": "Rotate through all"}
+         "eat": "Buddy eating tokens (tokens / min)", "rotate": "Rotate through all"}
+MIX_COLS = (BLUE, ORANGE, PURPLE, GREEN)  # input, output, cache write, cache read
 OK_GREEN, WARN, ALERT = (48, 208, 88), (248, 160, 16), (248, 68, 56)
 
 
@@ -48,6 +51,10 @@ class TokensMode(Mode):
         self.limits = LimitsWatcher()
         self._static = None
         self._sig = None
+        self._pellets = []   # [spawn_time, color, lane]
+        self._spawn = 0.0    # fractional pellets owed
+        self._last_t = None
+        self._rng = random.Random(7)
 
     def activate(self):
         self.watcher.start()
@@ -57,14 +64,17 @@ class TokensMode(Mode):
     def _view(self, now):
         v = self.cfg["view"]
         if v == "rotate":
-            order = ("dashboard", "limits", "buddy")
+            order = ("dashboard", "limits", "buddy", "eat")
             return order[int(now // max(3, int(self.cfg["rotate_seconds"]))) % len(order)]
         return v if v in VIEWS else "dashboard"
 
     def fps(self):
         active = self.watcher.stats.active(time.time())
-        if self._view(time.time()) == "dashboard":
+        view = self._view(time.time())
+        if view == "dashboard":
             return 60.0 if active else 30.0
+        if view == "eat":
+            return 30.0 if (active or self._pellets) else 8.0
         return 12.0 if active else 8.0
 
     def _signature(self, s, now):
@@ -77,11 +87,15 @@ class TokensMode(Mode):
         s = self.watcher.stats
         view = self._view(now)
         sig = (self.size, view) + self._signature(s, now)
+        if view == "eat":
+            sig += (s.rate_1m, s.out_1m)
         if sig != self._sig or self._static is None:
             if view == "limits":
                 self._static = self._draw_limits(s, now)
             elif view == "buddy":
                 self._static = self._draw_buddy(s, now)
+            elif view == "eat":
+                self._static = self._draw_eat(s, now)
             else:
                 self._static = self._draw_portrait(s, now) if self.portrait else self._draw_static(s, now)
             self._sig = sig
@@ -89,10 +103,94 @@ class TokensMode(Mode):
         if view == "dashboard":
             x, y, size = ICON_BOX_PORTRAIT if self.portrait else ICON_BOX
             img.paste(spark(size, now, s.active(now)), (x, y))
+        elif view == "eat":
+            self._animate_eat(img, s, now)
         else:
             from PIL import ImageDraw
             x, y, unit = self._clawd_box(view)
             draw_clawd(ImageDraw.Draw(img), x, y, unit, now, s.active(now), BG)
+        return img
+
+    # ------------------------------------------------------------ eating view
+    EAT_TRAVEL = 1.6  # seconds a pellet takes to reach the mouth
+
+    def _eat_geom(self):
+        w, h = self.size
+        unit = 10
+        if self.portrait:
+            x, y = 16, 120
+        else:
+            x, y = 24, 64
+        mouth_x = x + 15 * unit           # right edge of the body (pellets vanish here)
+        mouth_y = y + 3 * 2 * unit + unit  # middle of the lower body row
+        return x, y, unit, mouth_x, mouth_y, w - 8
+
+    @staticmethod
+    def _pellets_per_sec(rate):
+        """Map tokens/min to a pleasant pellet rate: 0 when idle, ~1/s at 10K/min, ~6/s at 10M/min."""
+        if rate <= 0:
+            return 0.0
+        return max(0.4, min(7.0, 1.0 + 1.6 * math.log10(max(1.0, rate / 10_000) )))
+
+    def _animate_eat(self, img, s, now):
+        from PIL import ImageDraw
+        d = ImageDraw.Draw(img)
+        x, y, unit, mx, my, start_x = self._eat_geom()
+        dt = 0.0 if self._last_t is None else max(0.0, min(0.5, now - self._last_t))
+        self._last_t = now
+        # spawn pellets; colours follow the recent token mix
+        self._spawn += dt * self._pellets_per_sec(s.rate_1m)
+        mix = s.mix_1m if sum(s.mix_1m) else (1, 1, 1, 1)
+        while self._spawn >= 1.0:
+            self._spawn -= 1.0
+            col = self._rng.choices(MIX_COLS, weights=[max(1, v) for v in mix])[0]
+            self._pellets.append([now, col, self._rng.uniform(-1, 1)])
+        travel = self.EAT_TRAVEL
+        alive, near = [], False
+        for p in self._pellets:
+            f = (now - p[0]) / travel
+            if f >= 1.0:
+                continue
+            alive.append(p)
+            px = start_x + (mx - start_x) * f
+            # arc in from a lane above/below, ending at the mouth
+            py = my + p[2] * 28 * (1 - f) - 18 * math.sin(math.pi * f) * (1 - f)
+            r = 7
+            d.rounded_rectangle((px - r, py - r, px + r, py + r), radius=3, fill=p[1])
+            if f > 0.8:
+                near = True
+        self._pellets = alive
+        working = s.active(now) or bool(alive)
+        draw_clawd(d, x, y, unit, now, working, BG)
+        # mouth on the lower body: open while a pellet is close, chomping otherwise when busy
+        open_ = near or (working and int(now * 6) % 2 == 0 and alive)
+        mh = unit if open_ else unit // 3
+        d.rectangle((x + 10 * unit, my - mh // 2, x + 14 * unit - 1, my + (mh + 1) // 2), fill=BG)
+
+    def _draw_eat(self, s, now):
+        w, h = self.size
+        img, d = canvas(BG, self.size)
+        rate = s.rate_1m
+        active = s.active(now)
+        if self.portrait:
+            d.text((w / 2, 56), "Claude Code", font=font(22, "semibold"), fill=TEXT, anchor="ms")
+            self._status_line(d, w / 2, 88, s, now, 18)
+            top = 300
+        else:
+            d.text((w / 2, 34), "Claude is eating tokens" if active else "Claude Code",
+                   font=font(18, "semibold"), fill=MUTED, anchor="ms")
+            top = 214
+        d.text((w / 2, top), "TOKENS / MIN", font=font(14, "semibold"), fill=MUTED, anchor="ms")
+        big = fmt_tokens(rate) if rate else "0"
+        d.text((w / 2, top + 56), big, font=font(56, "bold"), fill=TEXT if rate else MUTED, anchor="ms")
+        sub = [f"out {fmt_tokens(s.out_1m)}/min", f"15m avg {fmt_tokens(s.burn_per_min)}/min",
+               f"today {fmt_tokens(s.today)}"]
+        f = font(15)
+        if self.portrait:
+            for i, t in enumerate(sub):
+                d.text((w / 2, top + 92 + i * 24), t, font=f, fill=MUTED, anchor="ms")
+        else:
+            d.text((w / 2, top + 88), "   ·   ".join(sub), font=f, fill=MUTED, anchor="ms")
         return img
 
     # ------------------------------------------------------------ character views
