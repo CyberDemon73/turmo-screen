@@ -3,11 +3,10 @@ import random
 from pathlib import Path
 
 from PIL import Image, ImageEnhance, ImageFilter, ImageOps
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QListWidget, QListWidgetItem,
-                               QPushButton, QSpinBox)
+from PySide6.QtWidgets import QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QListWidget, QPushButton, QSpinBox
 
 from ..draw import W, H, message_image
-from .base import Mode, panel
+from .base import Mode, fill_path_list, panel, selected_paths
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".apng", ".bmp", ".gif", ".webp", ".tif", ".tiff"}
 
@@ -28,7 +27,6 @@ def prepare(path, fit, size=(W, H)):
 class PhotoMode(Mode):
     id = "photo"
     name = "Photo"
-    icon = "🖼"
     description = ("Show a photo, or several as a slideshow. You can also drag images "
                    "onto the preview to show them right away.")
     DEFAULTS = {"paths": [], "interval": 10, "fit": "fill", "shuffle": False}
@@ -52,7 +50,7 @@ class PhotoMode(Mode):
             self._refresh_list()
 
     def _current(self, now):
-        paths = [p for p in self.cfg["paths"] if Path(p).exists()]
+        paths = [p for p in self.cfg["paths"] if isinstance(p, str) and Path(p).exists()]
         if not paths:
             return None
         if len(self._order) != len(paths) or set(self._order) != set(paths):
@@ -78,13 +76,7 @@ class PhotoMode(Mode):
         return self._cache[key]
 
     def _refresh_list(self):
-        lw = self._list_widget
-        lw.clear()
-        for p in self.cfg["paths"]:
-            item = QListWidgetItem(Path(p).name)
-            item.setToolTip(p)
-            item.setData(256, p)
-            lw.addItem(item)
+        fill_path_list(self._list_widget, self.cfg["paths"])
 
     def build_settings(self):
         w, form = panel(self)
@@ -114,11 +106,14 @@ class PhotoMode(Mode):
         def on_add_dir():
             d = QFileDialog.getExistingDirectory(w, "Choose a folder of photos", str(Path.home()))
             if d:
-                self.set_photos(sorted(str(p) for p in Path(d).iterdir() if p.suffix.lower() in IMAGE_EXTS),
-                                append=True)
+                try:
+                    found = sorted(str(p) for p in Path(d).iterdir() if p.suffix.lower() in IMAGE_EXTS)
+                except OSError:
+                    found = []
+                self.set_photos(found, append=True)
 
         def on_remove():
-            gone = {i.data(256) for i in lw.selectedItems()}
+            gone = selected_paths(lw)
             self.set_photos([p for p in self.cfg["paths"] if p not in gone])
 
         add.clicked.connect(on_add)

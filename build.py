@@ -32,6 +32,7 @@ def main():
     args = [
         sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
         "--name", APP_FILE_NAME, "--windowed", "--icon", str(icon),
+        "--specpath", str(build),  # keep the generated .spec (it holds absolute paths) out of the project root
         "--collect-submodules", "turmoscreen",
         str(ROOT / "turmoscreen_app.py"),
     ]

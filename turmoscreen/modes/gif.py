@@ -6,13 +6,14 @@ from pathlib import Path
 from PIL import Image, ImageEnhance, ImageFilter, ImageOps, ImageSequence
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QFileDialog, QHBoxLayout, QLabel, QListWidget,
-                               QListWidgetItem, QPushButton, QSpinBox)
+                               QPushButton, QSpinBox)
 
 from ..draw import message_image
-from .base import Mode, panel
+from .base import Mode, fill_path_list, panel, selected_paths
 
 GIF_EXTS = {".gif", ".webp", ".png", ".apng"}
 MAX_FRAMES = 400
+MAX_CLIPS = 2  # decoded clips kept in memory (up to ~180 MB each at 400 frames)
 
 
 def is_animated(path):
@@ -73,6 +74,8 @@ def _centered(frame, scale, size):
 
 def _send_ms(frames):
     """Average time the panel needs per frame change, from the same 4x4-tile diff the driver uses."""
+    if not frames:
+        return 0.0
     from ..device import TILE, changed_mask, to_rgb565
     px = [to_rgb565(f) for f in frames]
     h, w = px[0].shape
@@ -91,14 +94,26 @@ def load_clip(path, fit, size, speed=1.0, target_fps=SMOOTH_FPS):
         if fit == "fit":  # a still, blurred backdrop: only the GIF area changes, so it plays faster
             bg = ImageOps.fit(first, size, Image.LANCZOS).filter(ImageFilter.GaussianBlur(18))
             bg = ImageEnhance.Brightness(bg).enhance(0.5)
+        # Frames are scaled as they are decoded, so a big GIF never sits in memory at full resolution.
         raw, durations = [], []
         for i, fr in enumerate(ImageSequence.Iterator(im)):
             if i >= MAX_FRAMES:
                 break
-            durations.append(max(20, int(fr.info.get("duration", im.info.get("duration", 100)) or 100)))
-            raw.append(fr.convert("RGB"))
+            try:
+                ms = int(fr.info.get("duration") or im.info.get("duration") or 100)
+            except (TypeError, ValueError):
+                ms = 100
+            durations.append(max(20, ms))
+            frame = fr.convert("RGB")
+            if fit != "smooth":
+                frame = _scale(frame, fit, size, bg)
+            elif frame.width > size[0] or frame.height > size[1]:
+                frame = ImageOps.contain(frame, size, Image.LANCZOS)  # "smooth" only ever shrinks from here
+            raw.append(frame)
+    if not raw:
+        raise ValueError("no frames found")
     if fit != "smooth":
-        return Clip([_scale(f, fit, size, bg) for f in raw], durations)
+        return Clip(raw, durations)
 
     # Smooth video: the biggest size whose frame changes the panel can deliver in time.
     clip_fps = 1000.0 / (sum(durations) / len(durations)) * speed
@@ -121,7 +136,6 @@ def load_clip(path, fit, size, speed=1.0, target_fps=SMOOTH_FPS):
 class GifMode(Mode):
     id = "gif"
     name = "GIF"
-    icon = "🎞"
     description = ("Play animated GIFs (also animated WebP/PNG). The screen can only take about 220 KB/s, "
                    "so full-screen video plays at about 1 fps. \"Smooth video\" measures each GIF and "
                    "picks the biggest size that still plays fluidly.")
@@ -133,7 +147,7 @@ class GifMode(Mode):
         self._loading = set()
         self._lock = threading.Lock()
         self._list_widget = None
-        self._status = None
+        self._last_now = 0
 
     def set_gifs(self, paths, append=False):
         paths = [str(p) for p in paths if Path(p).suffix.lower() in GIF_EXTS]
@@ -145,7 +159,7 @@ class GifMode(Mode):
             self._refresh_list()
 
     def _current(self, now):
-        paths = [p for p in self.cfg["paths"] if Path(p).exists()]
+        paths = [p for p in self.cfg["paths"] if isinstance(p, str) and Path(p).exists()]
         if not paths:
             return None
         return paths[int(now // max(1, self.cfg["switch"])) % len(paths)]
@@ -156,7 +170,7 @@ class GifMode(Mode):
 
     def smooth_info(self):
         """What "Smooth video" picked for the current GIF, for the settings panel."""
-        path = self._current(getattr(self, "_last_now", 0))
+        path = self._current(self._last_now)
         clip = self._clips.get(self._key(path)) if path else None
         if self.cfg["fit"] != "smooth":
             return ""
@@ -178,8 +192,8 @@ class GifMode(Mode):
             except Exception as e:
                 c = e
             with self._lock:
-                if len(self._clips) > 6:
-                    self._clips.clear()
+                while len(self._clips) >= MAX_CLIPS:  # dicts keep insertion order: drop the oldest
+                    del self._clips[next(iter(self._clips))]
                 self._clips[key] = c
                 self._loading.discard(key)
 
@@ -187,7 +201,7 @@ class GifMode(Mode):
         return None
 
     def fps(self):
-        path = self._current(self._last_now) if hasattr(self, "_last_now") else None
+        path = self._current(self._last_now)
         clip = self._clips.get(self._key(path)) if path else None
         if isinstance(clip, Clip):
             return max(1.0, min(60.0, 1000.0 / clip.min_duration * float(self.cfg["speed"])))
@@ -207,13 +221,7 @@ class GifMode(Mode):
         return clip.frame_at(now * 1000 * float(self.cfg["speed"]))
 
     def _refresh_list(self):
-        lw = self._list_widget
-        lw.clear()
-        for p in self.cfg["paths"]:
-            item = QListWidgetItem(Path(p).name)
-            item.setToolTip(p)
-            item.setData(256, p)
-            lw.addItem(item)
+        fill_path_list(self._list_widget, self.cfg["paths"])
 
     def build_settings(self):
         w, form = panel(self)
@@ -239,7 +247,7 @@ class GifMode(Mode):
                 self.set_gifs(files, append=True)
 
         def on_remove():
-            gone = {i.data(256) for i in lw.selectedItems()}
+            gone = selected_paths(lw)
             self.set_gifs([p for p in self.cfg["paths"] if p not in gone])
 
         add.clicked.connect(on_add)

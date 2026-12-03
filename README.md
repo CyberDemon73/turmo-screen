@@ -44,7 +44,7 @@ for **Windows**, **macOS** and **Linux**.
 ## Highlights
 
 - 🧠 **Live Claude Code token monitor** — today's usage, the 5-hour window, burn rate and a 7-day chart, read straight from Claude Code's local transcripts. An animated spark ripples while Claude is working.
-- 🖥️ **9 display modes** — Claude Tokens, Clock, Tasks, Photo, GIF, Timer, Stopwatch, System monitor and Message.
+- 🖥️ **14 display modes** — Claude Tokens, Clock, Calendar, Tasks, Focus (Pomodoro), Timer, Stopwatch, Progress, Photo, GIF, System monitor, Message, Life and Orbit.
 - 🔄 **Landscape and portrait** — every mode has its own layout for both, plus flipped variants for any mounting position.
 - ⚡ **Up to ~60 fps** — only the 8×8 tiles that changed are sent to the screen, so small animations run smoothly on a slow USB link.
 - 🎛️ **Deep screen control** — brightness, power, warmth, contrast, saturation, grayscale, invert, mirror, frame-rate cap, freeze, periodic full refresh, night schedule and firmware reboot.
@@ -70,6 +70,11 @@ for **Windows**, **macOS** and **Linux**.
 | ⏱ **Stopwatch** | Stopwatch with laps; fastest and slowest laps highlighted. |
 | 📊 **System** | CPU, memory, network and disk usage with live graphs. |
 | 💬 **Message** | Your own text, auto-sized to fill the screen — "In a meeting", "Do not disturb"… |
+| 📅 **Calendar** | This month at a glance, with countdowns to your own dates (deadlines, birthdays, trips; one-off or every year). |
+| 🎯 **Focus** | Pomodoro timer: focus sessions, short breaks and a long break after a few rounds, with a count of the sessions finished today. |
+| 📈 **Progress** | How far along the day (or your workday), week, month and year are, plus progress towards a goal date of your own. |
+| 🧬 **Life** | Conway's Game of Life as an ambient screen: a fleet of spaceships (fast) or a random soup (busy, slower). Starts over by itself when the board settles. |
+| 🪐 **Orbit** | A small solar system in motion, built around the panel's limits so it runs at a fluid 60 fps. |
 
 ### Live animation
 
@@ -114,9 +119,10 @@ The **⚙ Screen** page holds the deeper display controls:
 |---|---|
 | **Picture** | Warmth, contrast, saturation, black & white, invert colors, mirror image |
 | **Updates** | Max frame rate (1–60 fps), full refresh every N minutes, freeze screen, black screen, redraw now |
+| **Auto-rotate** | Switch between modes by itself every N seconds; tick the modes that take part |
 | **Night schedule** | Dim the screen or turn it off between two times |
 | **Device** | Detected model, port, live data rate and fps, reboot screen |
-| **App** | Start at login (tray only), keep running in the tray when closed, auto-connect on start |
+| **App** | Start at login (tray only), keep running in the tray when closed, auto-connect on start, open the settings and log folder |
 
 Closing the window keeps Turmo Screen running in the system tray (menu bar on macOS); quit from the tray icon.
 All settings, tasks and playlists are saved automatically.
@@ -186,7 +192,7 @@ chmod +x run.sh
 Allow your user to open the screen (once):
 
 ```bash
-sudo cp linux/99-turmo-screen.rules /etc/udev/rules.d/
+sudo cp linux/70-turmo-screen.rules /etc/udev/rules.d/
 sudo udevadm control --reload && sudo udevadm trigger
 ```
 
@@ -312,7 +318,7 @@ turmo-screen/
 ├── docs/
 │   ├── images/               # README images
 │   └── make_screenshots.py   # regenerates the images from demo data
-├── linux/99-turmo-screen.rules  # udev rule for serial access
+├── linux/70-turmo-screen.rules  # udev rule for serial access
 ├── legacy/windows-powershell # the original PowerShell/C# prototypes
 ├── build.py                  # PyInstaller build (.exe / .app)
 ├── run.bat · run.sh · TurmoScreen.command
@@ -335,7 +341,6 @@ from .base import Mode, panel
 class HelloMode(Mode):
     id = "hello"
     name = "Hello"
-    icon = "👋"
     description = "A minimal example mode."
     DEFAULTS = {"name": "world"}
 

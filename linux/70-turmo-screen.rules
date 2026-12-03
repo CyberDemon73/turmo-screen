@@ -1,0 +1,4 @@
+# Lets the person logged in at this computer open the 3.5" smart screen (no world-writable device node),
+# and stops ModemManager from probing it. The file name must sort before 73-seat-late.rules for "uaccess" to apply.
+# Install:  sudo cp 70-turmo-screen.rules /etc/udev/rules.d/ && sudo udevadm control --reload && sudo udevadm trigger
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="5722", TAG+="uaccess", GROUP="dialout", MODE="0660", ENV{ID_MM_DEVICE_IGNORE}="1"

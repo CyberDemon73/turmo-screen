@@ -126,10 +126,60 @@ def _sun(p):
                    _p(12 + math.cos(a) * 8.8, 12 + math.sin(a) * 8.8))
 
 
+def _calendar(p):
+    p.drawRoundedRect(QRectF(3.5, 5, 17, 15.5), 2.5, 2.5)
+    p.drawLine(_p(3.5, 10), _p(20.5, 10))
+    for x in (8, 16):
+        p.drawLine(_p(x, 3), _p(x, 6.5))
+    p.save()
+    p.setBrush(p.pen().color())
+    p.drawEllipse(_p(12, 15), 1.5, 1.5)
+    p.restore()
+
+
+def _focus(p):
+    p.drawEllipse(_p(12, 12), 9, 9)
+    p.drawEllipse(_p(12, 12), 5, 5)
+    p.save()
+    p.setBrush(p.pen().color())
+    p.drawEllipse(_p(12, 12), 1.4, 1.4)
+    p.restore()
+
+
+def _progress(p):
+    for y, end in ((6.5, 20.5), (12, 14), (17.5, 9)):
+        p.drawLine(_p(3.5, y), _p(end, y))
+
+
+def _life(p):
+    p.save()
+    p.setBrush(p.pen().color())
+    for col, row in ((1, 0), (2, 1), (0, 2), (1, 2), (2, 2)):  # a glider
+        p.drawRoundedRect(QRectF(4.5 + col * 5.5, 4.5 + row * 5.5, 4, 4), 1, 1)
+    p.restore()
+
+
+def _orbit(p):
+    p.drawEllipse(_p(12, 12), 9, 5)
+    p.save()
+    p.setBrush(p.pen().color())
+    p.drawEllipse(_p(12, 12), 2, 2)
+    p.drawEllipse(_p(19, 9), 1.6, 1.6)
+    p.restore()
+
+
+def _dot(p):
+    p.save()
+    p.setBrush(p.pen().color())
+    p.drawEllipse(_p(12, 12), 3, 3)
+    p.restore()
+
+
 DRAW = {
     "tokens": _tokens, "clock": _clock, "tasks": _tasks, "photo": _photo, "gif": _gif, "timer": _timer,
     "stopwatch": _stopwatch, "system": _system, "message": _message, "screen": _screen,
-    "refresh": _refresh, "sun": _sun,
+    "refresh": _refresh, "sun": _sun, "calendar": _calendar, "focus": _focus, "progress": _progress, "life": _life,
+    "orbit": _orbit,
 }
 
 
@@ -145,7 +195,7 @@ def _pixmap(name, color, size, dpr):
     pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
     p.setPen(pen)
     p.setBrush(Qt.BrushStyle.NoBrush)
-    DRAW[name](p)
+    DRAW.get(name, _dot)(p)  # a mode without its own drawing gets a plain dot
     p.end()
     return pm
 

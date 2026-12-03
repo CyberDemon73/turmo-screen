@@ -2,7 +2,6 @@
 from PIL import Image, ImageDraw
 from PySide6.QtWidgets import QComboBox, QPlainTextEdit
 
-from ..draw import W, H
 from ..fonts import font
 from .base import Mode, panel
 
@@ -19,7 +18,6 @@ THEMES = {
 class MessageMode(Mode):
     id = "message"
     name = "Message"
-    icon = "💬"
     description = "Show your own text, like “In a meeting” or “Do not disturb”."
     DEFAULTS = {"text": "Do not disturb", "theme": "red"}
 

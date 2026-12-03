@@ -1,11 +1,10 @@
 """Reads Claude Code token usage from its local transcripts (~/.claude/projects/**/*.jsonl)."""
 import json
 import os
-import re
 import threading
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
 
 
@@ -15,7 +14,7 @@ def default_roots():
     if env:
         cands += [Path(p) / "projects" for p in env.split(os.pathsep) if p]
     cands.append(Path.home() / ".claude" / "projects")
-    cands.append(Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "claude" / "projects")
+    cands.append(Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config")) / "claude" / "projects")
     seen, out = set(), []
     for c in cands:
         if c.is_dir() and c.resolve() not in seen:
@@ -31,43 +30,84 @@ def _parse_ts(s):
         return None
 
 
+KEEP_DAYS = 8           # the screens show at most the last 7 days
+RESCAN_SECONDS = 15     # how often to look for new or newly active transcripts
+HOT_SECONDS = 15 * 60   # transcripts written this recently are re-read on every poll
+
+
 class UsageStore:
     def __init__(self, roots=None):
         self.roots = roots if roots is not None else default_roots()
         self._offsets = {}
         self._by_id = {}
+        self._recent = []     # transcripts new enough to matter, from the last scan
+        self._hot = []        # the ones being written right now
+        self._next_scan = 0.0
+        self._cutoff = 0.0
         self.entries = []  # sorted list of (ts, in, out, cache_write, cache_read, model)
 
-    def poll(self):
-        changed = False
+    def _scan(self, now):
+        """Find transcripts touched within KEEP_DAYS; older files cannot hold anything still shown."""
+        recent, hot = [], []
         for root in self.roots:
             try:
-                files = list(root.rglob("*.jsonl"))
+                for f in root.rglob("*.jsonl"):
+                    try:
+                        mtime = f.stat().st_mtime
+                    except OSError:
+                        continue
+                    if mtime >= self._cutoff:
+                        recent.append(f)
+                        if mtime >= now - HOT_SECONDS:
+                            hot.append(f)
             except OSError:
                 continue
-            for f in files:
-                try:
-                    size = f.stat().st_size
-                except OSError:
-                    continue
-                off = self._offsets.get(f, 0)
-                if size < off:
-                    off = 0
-                if size == off:
-                    continue
-                try:
-                    with open(f, "rb") as fh:
-                        fh.seek(off)
-                        data = fh.read(size - off)
-                except OSError:
-                    continue
-                last = data.rfind(b"\n")
-                if last < 0:
-                    continue
-                self._offsets[f] = off + last + 1
-                for line in data[:last].split(b"\n"):
-                    if b'"usage"' in line and b'"assistant"' in line and self._line(line):
-                        changed = True
+        self._recent, self._hot = recent, hot
+        keep = set(recent)
+        self._offsets = {f: off for f, off in self._offsets.items() if f in keep}
+
+    def _read(self, f):
+        try:
+            size = f.stat().st_size
+        except OSError:
+            return False
+        off = self._offsets.get(f, 0)
+        if size < off:
+            off = 0
+        if size == off:
+            return False
+        try:
+            with open(f, "rb") as fh:
+                fh.seek(off)
+                data = fh.read(size - off)
+        except OSError:
+            return False
+        last = data.rfind(b"\n")
+        if last < 0:
+            return False
+        self._offsets[f] = off + last + 1
+        changed = False
+        for line in data[:last].split(b"\n"):
+            if b'"usage"' in line and b'"assistant"' in line and self._line(line):
+                changed = True
+        return changed
+
+    def poll(self, now=None):
+        now = time.time() if now is None else now
+        self._cutoff = now - KEEP_DAYS * 86400
+        full = now >= self._next_scan or now < self._next_scan - RESCAN_SECONDS  # also after a clock jump back
+        if full:
+            self._next_scan = now + RESCAN_SECONDS
+            self._scan(now)
+        changed = False
+        for f in (self._recent if full else self._hot):
+            if self._read(f):
+                changed = True
+        if full:
+            old = [mid for mid, e in self._by_id.items() if e[0] < self._cutoff]
+            for mid in old:
+                del self._by_id[mid]
+            changed = changed or bool(old)
         if changed:
             self.entries = sorted(self._by_id.values())
         return changed
@@ -77,20 +117,25 @@ class UsageStore:
             obj = json.loads(line)
         except ValueError:
             return False
-        if obj.get("type") != "assistant":
+        if not isinstance(obj, dict) or obj.get("type") != "assistant":
             return False
-        msg = obj.get("message") or {}
+        msg = obj.get("message")
+        if not isinstance(msg, dict):
+            return False
         usage = msg.get("usage")
         mid = msg.get("id")
         model = msg.get("model") or ""
-        if not usage or not mid or model == "<synthetic>":
+        if not isinstance(usage, dict) or not mid or model == "<synthetic>":
             return False
         ts = _parse_ts(obj.get("timestamp", ""))
-        if ts is None:
+        if ts is None or ts < self._cutoff:
             return False
-        e = (ts, int(usage.get("input_tokens") or 0), int(usage.get("output_tokens") or 0),
-             int(usage.get("cache_creation_input_tokens") or 0), int(usage.get("cache_read_input_tokens") or 0),
-             model)
+        try:
+            e = (ts, int(usage.get("input_tokens") or 0), int(usage.get("output_tokens") or 0),
+                 int(usage.get("cache_creation_input_tokens") or 0), int(usage.get("cache_read_input_tokens") or 0),
+                 str(model))
+        except (TypeError, ValueError):
+            return False
         prev = self._by_id.get(mid)
         if prev is not None and sum(prev[1:5]) >= sum(e[1:5]):
             return False
@@ -218,11 +263,18 @@ def _read_oauth():
                 break
     if not raw:
         return None
-    oauth = json.loads(raw).get("claudeAiOauth") or {}
+    try:
+        oauth = json.loads(raw).get("claudeAiOauth") or {}
+    except (ValueError, TypeError):
+        return None
     token = oauth.get("accessToken")
     if not token:
         return None
-    return token, (oauth.get("expiresAt") or 0) / 1000
+    try:
+        expires = float(oauth.get("expiresAt") or 0) / 1000
+    except (ValueError, TypeError):
+        expires = 0
+    return token, expires
 
 
 def fmt_wait(sec):
@@ -230,7 +282,7 @@ def fmt_wait(sec):
 
 
 def fetch_limits(timeout=10):
-    """Returns (limits, status). Never stores or logs the token, and never refreshes it."""
+    """Returns (limits, status, retry_after_seconds). Never stores or logs the token, and never refreshes it."""
     import urllib.error
     import urllib.request
     try:
@@ -238,10 +290,10 @@ def fetch_limits(timeout=10):
     except Exception:
         creds = None
     if creds is None:
-        return [], "Not signed in to Claude Code with a Claude account"
+        return [], "Not signed in to Claude Code with a Claude account", 0
     token, expires = creds
     if expires and expires < time.time():
-        return [], "Login expired — open Claude Code once to refresh it"
+        return [], "Login expired — open Claude Code once to refresh it", 0
     req = urllib.request.Request(USAGE_URL, headers={
         "Authorization": f"Bearer {token}",
         "anthropic-beta": "oauth-2025-04-20",
@@ -253,26 +305,34 @@ def fetch_limits(timeout=10):
             data = json.loads(r.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         if e.code in (401, 403):
-            return [], "Login not accepted — open Claude Code once to refresh it"
+            return [], "Login not accepted — open Claude Code once to refresh it", 0
         if e.code == 429:
             try:
                 wait = int(e.headers.get("Retry-After") or 0)
             except ValueError:
                 wait = 0
-            return [], f"Busy, retrying in {fmt_wait(max(60, wait))}" if wait else "Busy (rate limited), retrying soon"
-        return [], f"Usage service error {e.code}"
+            if wait > 0:
+                wait = max(60, wait)
+                return [], f"Busy, retrying in {fmt_wait(wait)}", wait
+            return [], "Busy (rate limited), retrying soon", 0
+        return [], f"Usage service error {e.code}", 0
     except Exception as e:
-        return [], f"Offline ({type(e).__name__})"
+        return [], f"Offline ({type(e).__name__})", 0
+    if not isinstance(data, dict):
+        return [], "No limit data returned", 0
     limits = []
     for key, val in data.items():
         if not isinstance(val, dict) or val.get("utilization") is None:
             continue
         resets = _parse_ts(val["resets_at"]) if val.get("resets_at") else None
-        limits.append(Limit(key, LIMIT_LABELS.get(key, key.replace("_", " ").capitalize()),
-                            float(val["utilization"]), resets or 0.0))
+        try:
+            percent = float(val["utilization"])
+        except (TypeError, ValueError):
+            continue
+        limits.append(Limit(key, LIMIT_LABELS.get(key, key.replace("_", " ").capitalize()), percent, resets or 0.0))
     order = list(LIMIT_LABELS)
     limits.sort(key=lambda l: order.index(l.key) if l.key in order else len(order))
-    return limits, ("OK" if limits else "No limit data returned")
+    return limits, ("OK" if limits else "No limit data returned"), 0
 
 
 class LimitsWatcher:
@@ -307,7 +367,7 @@ class LimitsWatcher:
         while True:
             wait = self.interval
             if self.enabled:
-                limits, status = fetch_limits()
+                limits, status, retry_after = fetch_limits()
                 if limits:
                     self.limits = limits
                     self.updated = time.time()
@@ -316,10 +376,7 @@ class LimitsWatcher:
                     if self.limits and time.time() - self.updated > 30 * 60:
                         self.limits = []  # too old to trust
                     self._fails += 1
-                    wait = min(self.interval * 4, 30 * 2 ** (self._fails - 1))
-                    m = re.search(r"retrying in (\d+) (min|s)", status)
-                    if m:
-                        wait = max(wait, int(m.group(1)) * (60 if m.group(2) == "min" else 1))
+                    wait = max(retry_after, min(self.interval * 4, 30 * 2 ** min(self._fails - 1, 10)))
                 self.status = status
             else:
                 self.status = "Turned off"

@@ -2,7 +2,7 @@
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QListWidget,
                                QListWidgetItem, QMainWindow, QMenu, QPushButton, QScrollArea, QSizePolicy,
@@ -13,12 +13,12 @@ from . import APP_NAME
 from .device import ORIENTATIONS, find_ports
 from .draw import app_icon_image
 from .icons import icon
-from .engine import pil_to_qimage
 from .modes.gif import is_animated
 from .modes.photo import IMAGE_EXTS
 from .screen_panel import ScreenPanel
 
 SCREEN_PAGE = "__screen__"
+TRAY_RETRY_MS, TRAY_RETRIES = 1000, 30  # at login the tray can take a while to appear
 
 
 _icon = None
@@ -90,7 +90,10 @@ class PreviewWidget(QWidget):
         for u in md.urls():
             p = Path(u.toLocalFile())
             if p.is_dir():
-                out += sorted(str(f) for f in p.iterdir() if f.suffix.lower() in IMAGE_EXTS)
+                try:
+                    out += sorted(str(f) for f in p.iterdir() if f.suffix.lower() in IMAGE_EXTS)
+                except OSError:
+                    pass
             elif p.suffix.lower() in IMAGE_EXTS:
                 out.append(str(p))
         return out
@@ -195,10 +198,11 @@ class MainWindow(QMainWindow):
         engine.frameReady.connect(self.preview.set_image)
         engine.statusChanged.connect(self._on_status)
         engine.fpsChanged.connect(lambda f: self.fps_label.setText(f"{f:.1f} fps" if f else ""))
+        engine.modeChanged.connect(self._engine_changed_mode)
 
-        timer = modes.get("timer")
-        if timer is not None:
-            timer.notifier.finished.connect(self._timer_done)
+        for m in modes.values():
+            if hasattr(m, "notifier"):  # timers announce when they run out
+                m.notifier.finished.connect(lambda message, m=m: self._timer_done(m, message))
 
         self._setup_tray()
 
@@ -329,6 +333,18 @@ class MainWindow(QMainWindow):
         ids = list(self.modes)
         if mode_id in ids:
             self.sidebar.setCurrentRow(ids.index(mode_id))
+            self.settings["mode"] = mode_id
+            self.engine.set_mode(mode_id)  # the row may already be current (after auto-rotate)
+
+    def _engine_changed_mode(self, mode_id):
+        """Auto-rotate moved on: follow it in the sidebar, unless the Screen page is open."""
+        item = self.sidebar.currentItem()
+        if mode_id not in self.modes or (item and item.data(Qt.ItemDataRole.UserRole) == SCREEN_PAGE):
+            return
+        self.sidebar.blockSignals(True)
+        self.sidebar.setCurrentRow(list(self.modes).index(mode_id))
+        self.sidebar.blockSignals(False)
+        self.stack.setCurrentWidget(self.panels[mode_id])
 
     def _photos_dropped(self, paths):
         animated = [p for p in paths if is_animated(p)]
@@ -339,12 +355,11 @@ class MainWindow(QMainWindow):
             self.modes["gif"].set_gifs(animated)
         self.select_mode("gif" if animated else "photo")
 
-    def _timer_done(self, label):
-        if self.modes["timer"].cfg.get("beep", True):
+    def _timer_done(self, mode, message):
+        if mode.cfg.get("beep", True):
             QApplication.beep()
             if self.tray.isVisible():
-                self.tray.showMessage(APP_NAME, f"{label}: time's up!", QSystemTrayIcon.MessageIcon.Information,
-                                      5000)
+                self.tray.showMessage(APP_NAME, message, QSystemTrayIcon.MessageIcon.Information, 5000)
 
     # ------------------------------------------------------------ tray
     def _setup_tray(self):
@@ -367,8 +382,18 @@ class MainWindow(QMainWindow):
             lambda reason: self.show_normal() if reason == QSystemTrayIcon.ActivationReason.Trigger
             and sys.platform != "darwin" else None)
         self._tray_menu = menu
+        self._tray_tries = 0
+        self._show_tray()
+
+    def _show_tray(self):
         if QSystemTrayIcon.isSystemTrayAvailable():
             self.tray.show()
+            return
+        self._tray_tries += 1
+        if self._tray_tries <= TRAY_RETRIES:
+            QTimer.singleShot(TRAY_RETRY_MS, self._show_tray)
+        elif not self.isVisible() and not self._quitting:
+            self.show_normal()  # no tray on this desktop: a hidden start must not leave the app unreachable
 
     def show_normal(self):
         self.show()

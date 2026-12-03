@@ -1,14 +1,15 @@
 """Countdown timer with a progress ring, and a stopwatch with laps."""
 import math
+import threading
 import time
 from datetime import datetime
 
 from PIL import Image, ImageDraw
 from PySide6.QtCore import QTimer, Signal, QObject
 from PySide6.QtWidgets import (QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QPushButton,
-                               QSpinBox, QWidget, QCheckBox)
+                               QSpinBox, QCheckBox)
 
-from ..draw import APPLE_ORANGE, W, H, draw_mono, fmt_clock
+from ..draw import APPLE_ORANGE, draw_mono, fmt_clock
 from ..fonts import font
 from .base import Mode, panel
 
@@ -24,7 +25,7 @@ RING_W = 14
 SS = 2
 
 
-def _ring(frac, color, bg):
+def progress_ring(frac, color, bg):
     """Progress ring (clockwise from 12 o'clock) as a supersampled image."""
     size = (RING_R * 2 + RING_W + 6)
     n = size * SS
@@ -44,14 +45,13 @@ def _ring(frac, color, bg):
     return im.resize((size, size), Image.LANCZOS)
 
 
-class _Notifier(QObject):
-    finished = Signal(str)
+class Notifier(QObject):
+    finished = Signal(str)  # the message to show when a timer runs out
 
 
 class TimerMode(Mode):
     id = "timer"
     name = "Timer"
-    icon = "⏳"
     description = "Countdown timer with a progress ring. The screen flashes when time is up."
     DEFAULTS = {"duration": 25 * 60, "label": "Focus", "beep": True}
 
@@ -61,8 +61,9 @@ class TimerMode(Mode):
         self.end = 0.0
         self.paused_left = float(self.cfg["duration"])
         self.finished_at = None
-        self.notifier = _Notifier()
+        self.notifier = Notifier()
         self._fired = False
+        self._lock = threading.Lock()  # _check_done runs on both the GUI and the engine thread
 
     # --- control (GUI thread)
     def remaining(self):
@@ -96,13 +97,15 @@ class TimerMode(Mode):
             self.reset()
 
     def _check_done(self):
-        if self.running and time.monotonic() >= self.end:
+        with self._lock:
+            if not (self.running and time.monotonic() >= self.end):
+                return
             self.running = False
             self.paused_left = 0.0
             self.finished_at = time.monotonic()
-            if not self._fired:
-                self._fired = True
-                self.notifier.finished.emit(self.cfg["label"] or "Timer")
+            fire, self._fired = not self._fired, True
+        if fire:
+            self.notifier.finished.emit(f"{self.cfg['label'] or 'Timer'}: time's up!")
 
     def fps(self):
         if self.running:
@@ -124,7 +127,7 @@ class TimerMode(Mode):
         cx, cy = w // 2, h // 2
         img = Image.new("RGB", (w, h), bg)
         color = RED if done else (APPLE_ORANGE if self.running else MUTED)
-        ring = _ring(1.0 if done else left / total, color, bg)
+        ring = progress_ring(1.0 if done else min(1.0, left / total), color, bg)
         img.paste(ring, (cx - ring.width // 2, cy - ring.height // 2))
         d = ImageDraw.Draw(img)
         d.text((cx, cy - 44), (self.cfg["label"] or "Timer").upper(), font=font(16, "semibold"), fill=MUTED,
@@ -223,7 +226,6 @@ class TimerMode(Mode):
 class StopwatchMode(Mode):
     id = "stopwatch"
     name = "Stopwatch"
-    icon = "⏱"
     description = "Stopwatch with laps."
 
     def __init__(self, settings):

@@ -96,6 +96,15 @@ def draw_mono(d, xy, text, f, fill, anchor="ms"):
         x += w
 
 
+def ellipsize(text, f, width):
+    """`text` cut with an ellipsis so it fits `width` pixels in font `f`."""
+    if f.getlength(text) <= width:
+        return text
+    while text and f.getlength(text + "…") > width:
+        text = text[:-1]
+    return text.rstrip() + "…"
+
+
 def blend(c1, c2, a):
     return tuple(int(c1[i] * (1 - a) + c2[i] * a) for i in range(3))
 

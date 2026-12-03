@@ -2,10 +2,10 @@
 
 All serial I/O happens on this one thread; the GUI talks to it through a command queue.
 """
+import logging
 import queue
 import threading
 import time
-import traceback
 from datetime import datetime
 
 import serial
@@ -15,10 +15,15 @@ from PySide6.QtGui import QImage
 
 from .device import TuringScreen, auto_port, logical_size
 from .draw import message_image
+from .settings import merged
+
+log = logging.getLogger(__name__)
 
 PICTURE_DEFAULTS = {"warmth": 0, "contrast": 100, "saturation": 100, "grayscale": False, "invert": False,
                     "mirror": False}
 NIGHT_DEFAULTS = {"enabled": False, "start": "22:00", "end": "07:00", "action": "dim", "brightness": 10}
+CYCLE_DEFAULTS = {"enabled": False, "seconds": 30, "modes": []}  # modes: ids to rotate through; empty = all
+CYCLE_MIN_SECONDS = 5
 
 
 def pil_to_qimage(img):
@@ -27,15 +32,15 @@ def pil_to_qimage(img):
 
 
 def picture(settings):
-    p = dict(PICTURE_DEFAULTS)
-    p.update(settings.data.get("picture") or {})
-    return p
+    return merged(PICTURE_DEFAULTS, settings.data.get("picture"))
 
 
 def night(settings):
-    n = dict(NIGHT_DEFAULTS)
-    n.update(settings.data.get("night") or {})
-    return n
+    return merged(NIGHT_DEFAULTS, settings.data.get("night"))
+
+
+def cycle(settings):
+    return merged(CYCLE_DEFAULTS, settings.data.get("cycle"))
 
 
 _lut_cache = {}
@@ -67,9 +72,17 @@ def adjust(img, p):
 def in_window(start, end, now):
     """True if the time of day `now` is within [start, end), handling windows across midnight."""
     def mins(s):
-        h, m = (int(x) for x in s.split(":"))
+        parts = s.split(":")
+        if len(parts) != 2:
+            return -1
+        try:
+            h, m = int(parts[0]), int(parts[1])
+        except ValueError:
+            return -1
         return h * 60 + m
     s, e, n = mins(start), mins(end), now.hour * 60 + now.minute
+    if s < 0 or e < 0:
+        return False
     return s <= n < e if s <= e else (n >= s or n < e)
 
 
@@ -78,6 +91,7 @@ class Engine(QObject):
     statusChanged = Signal(str, str)   # state: disconnected | connecting | connected | error ; message
     fpsChanged = Signal(float)
     statsChanged = Signal(dict)        # fps, kbps, total_mb, model, port, paused, night, power
+    modeChanged = Signal(str)          # the engine moved to another mode by itself (auto-rotate)
 
     def __init__(self, modes, settings):
         super().__init__()
@@ -92,6 +106,9 @@ class Engine(QObject):
         self.paused = False
         self._applied = None       # (power_on, brightness) currently on the panel
         self._last_full = time.monotonic()
+        self._next_try = 0.0
+        self._cycle_mark = time.monotonic()
+        self._render_error = None  # (mode id, error text) already logged, so a broken mode logs once
         self._q = queue.Queue()
         self._wake = threading.Event()
         self._stop = threading.Event()
@@ -148,14 +165,32 @@ class Engine(QObject):
             self.screen = None
         self._applied = None
 
+    def _switch(self, mode_id):
+        new = self.modes.get(mode_id)
+        self._cycle_mark = time.monotonic()
+        if new is None or new is self.mode:
+            return False
+        self.mode.deactivate()
+        self.mode = new
+        new.activate()
+        return True
+
+    def _auto_rotate(self, t0):
+        c = cycle(self.settings)
+        if not c["enabled"]:
+            self._cycle_mark = t0
+            return
+        if t0 - self._cycle_mark < max(CYCLE_MIN_SECONDS, c["seconds"]):
+            return
+        ids = [m for m in c["modes"] if m in self.modes] or list(self.modes)
+        nxt = ids[(ids.index(self.mode.id) + 1) % len(ids)] if self.mode.id in ids else ids[0]
+        if self._switch(nxt):
+            self.modeChanged.emit(nxt)
+
     def _handle(self, cmd):
         kind = cmd[0]
         if kind == "mode":
-            new = self.modes.get(cmd[1])
-            if new is not None and new is not self.mode:
-                self.mode.deactivate()
-                self.mode = new
-                new.activate()
+            self._switch(cmd[1])
         elif kind == "connect":
             self._close()
             self.want_port = cmd[1]
@@ -226,7 +261,6 @@ class Engine(QObject):
         self.statusChanged.emit("connected", f"Connected · {port}")
 
     def _run(self):
-        self._next_try = 0.0
         frames, mark, sent_mark = 0, time.monotonic(), 0
         self.statusChanged.emit("disconnected", "Not connected")
         while not self._stop.is_set():
@@ -239,6 +273,13 @@ class Engine(QObject):
             except (serial.SerialException, OSError) as e:
                 self._close()
                 self.statusChanged.emit("error", str(e))
+            except Exception:
+                log.exception("command failed")
+
+            try:
+                self._auto_rotate(t0)
+            except Exception:
+                log.exception("auto-rotate failed")
 
             if self.want_port and self.screen is None and t0 >= self._next_try:
                 self._try_open()
@@ -253,8 +294,11 @@ class Engine(QObject):
                 if img.size != size:
                     img = img.resize(size)
                 img = adjust(img, picture(self.settings))
+                self._render_error = None
             except Exception as e:
-                traceback.print_exc()
+                if self._render_error != (mode.id, repr(e)):
+                    self._render_error = (mode.id, repr(e))
+                    log.exception("mode %s failed to render", mode.id)
                 img = message_image(f"{mode.name} failed", str(e)[:80], size=size)
 
             on, is_night = True, False
@@ -295,7 +339,10 @@ class Engine(QObject):
 
             try:
                 cap = max(1, int(self.settings["max_fps"] or 60))
-                period = max(1.0 / max(0.5, mode.fps()), 1.0 / cap)
+                mode_fps = mode.fps()
+                if not mode_fps or mode_fps <= 0:
+                    mode_fps = 2.0
+                period = max(1.0 / max(0.5, mode_fps), 1.0 / cap)
             except Exception:
                 period = 0.5
             remaining = period - (time.monotonic() - t0)

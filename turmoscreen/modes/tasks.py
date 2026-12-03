@@ -6,6 +6,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QLineEdit, QListWidget, QListWidgetItem,
                                QPushButton)
 
+from ..draw import ellipsize
 from ..fonts import font
 from .base import Mode, panel
 
@@ -22,23 +23,18 @@ THEMES = {
 SS = 2  # supersampling for smooth circles
 
 
-def _ellipsize(text, f, width):
-    if f.getlength(text) <= width:
-        return text
-    while text and f.getlength(text + "…") > width:
-        text = text[:-1]
-    return text.rstrip() + "…"
-
-
 class TasksMode(Mode):
     id = "tasks"
     name = "Tasks"
-    icon = "✅"
     description = "A to-do list in the style of Apple Reminders. Add tasks below and tick them off when done."
     DEFAULTS = {"title": "Today", "tasks": [], "accent": "blue", "theme": "dark", "show_done": True}
 
     def __init__(self, settings):
         super().__init__(settings)
+        # keep only well-formed tasks (the file may have been edited by hand)
+        self.cfg["tasks"] = [{"id": t.get("id") or time.time_ns() + i, "text": t["text"], "done": bool(t.get("done"))}
+                             for i, t in enumerate(self.cfg["tasks"])
+                             if isinstance(t, dict) and isinstance(t.get("text"), str)]
         self._key = None
         self._img = None
 
@@ -74,7 +70,7 @@ class TasksMode(Mode):
         shown = todo + (done if c["show_done"] else [])
 
         # header: big colored title + count
-        d.text((m * S, 48 * S), _ellipsize(c["title"] or "Tasks", font(32 * S, "bold"), (w - 150) * S),
+        d.text((m * S, 48 * S), ellipsize(c["title"] or "Tasks", font(32 * S, "bold"), (w - 150) * S),
                font=font(32 * S, "bold"), fill=accent, anchor="ls")
         count = str(len(todo))
         d.text(((w - m) * S, 48 * S), count, font=font(32 * S, "bold"), fill=t["text"], anchor="rs")
@@ -117,7 +113,7 @@ class TasksMode(Mode):
                           width=int(2 * S))
                 color = t["text"]
             tx = m + 2 * r + 14
-            d.text((tx * S, (cy + 7) * S), _ellipsize(task["text"], f, (w - tx - m) * S), font=f, fill=color,
+            d.text((tx * S, (cy + 7) * S), ellipsize(task["text"], f, (w - tx - m) * S), font=f, fill=color,
                    anchor="ls")
             if i < len(rows) - 1:
                 d.line((tx * S, (y0 + row_h) * S, (w - m) * S, (y0 + row_h) * S), fill=t["sep"], width=S)

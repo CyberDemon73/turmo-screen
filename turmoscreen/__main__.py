@@ -1,6 +1,76 @@
 """Entry point: python -m turmoscreen"""
 import argparse
+import getpass
+import logging
 import sys
+import threading
+
+log = logging.getLogger("turmoscreen")
+
+
+def setup_logging():
+    """Log to a small rotating file in the config folder: a windowed build has no console to print to."""
+    from logging.handlers import RotatingFileHandler
+
+    from .settings import config_dir
+
+    handlers = []
+    try:
+        config_dir().mkdir(parents=True, exist_ok=True)
+        handlers.append(RotatingFileHandler(config_dir() / "turmoscreen.log", maxBytes=512_000, backupCount=1,
+                                            encoding="utf-8"))
+    except OSError:
+        pass
+    if sys.stderr is not None:
+        handlers.append(logging.StreamHandler())
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+                        handlers=handlers)
+    sys.excepthook = lambda *exc: log.error("unhandled error", exc_info=exc)
+    threading.excepthook = lambda a: log.error("unhandled error in thread %s", a.thread.name if a.thread else "?",
+                                               exc_info=(a.exc_type, a.exc_value, a.exc_traceback))
+
+
+def instance_name():
+    try:
+        user = getpass.getuser()
+    except Exception:
+        user = "user"
+    return f"turmoscreen-{user}"
+
+
+def raise_running_instance():
+    """True if another copy is already running (it is asked to show its window)."""
+    from PySide6.QtNetwork import QLocalSocket
+
+    sock = QLocalSocket()
+    sock.connectToServer(instance_name())
+    if not sock.waitForConnected(500):
+        return False
+    sock.write(b"show")
+    sock.waitForBytesWritten(500)
+    sock.disconnectFromServer()
+    return True
+
+
+def listen_for_other_instances(on_show):
+    from PySide6.QtNetwork import QLocalServer
+
+    server = QLocalServer()
+    server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
+    if not server.listen(instance_name()):
+        QLocalServer.removeServer(instance_name())  # socket left behind by a crash
+        if not server.listen(instance_name()):
+            log.warning("single-instance check unavailable: %s", server.errorString())
+            return server
+
+    def connected():
+        conn = server.nextPendingConnection()
+        if conn is not None:
+            conn.disconnected.connect(conn.deleteLater)
+        on_show()
+
+    server.newConnection.connect(connected)
+    return server
 
 
 def main():
@@ -11,7 +81,7 @@ def main():
 
     from PySide6.QtWidgets import QApplication
 
-    from . import APP_NAME
+    from . import APP_NAME, __version__
     from .settings import Settings
 
     if sys.platform == "win32":
@@ -26,8 +96,13 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setOrganizationName(APP_NAME)
+    app.setDesktopFileName("turmo-screen")
     if sys.platform != "darwin":
         app.setStyle("Fusion")
+
+    if not args.render and raise_running_instance():
+        return 0  # a second copy would only fight the first one for the serial port
+
     from .gui import app_icon
     app.setWindowIcon(app_icon())
 
@@ -39,21 +114,32 @@ def main():
     if args.render:
         return render_previews(modes, args.render)
 
+    setup_logging()
+    log.info("%s %s starting", APP_NAME, __version__)
+
+    from . import autostart
     from .engine import Engine
     from .gui import MainWindow
+
+    try:
+        autostart.refresh()
+    except Exception:
+        log.exception("could not refresh the login entry")
 
     app.setQuitOnLastWindowClosed(False)
     engine = Engine(modes, settings)
     win = MainWindow(engine, modes, settings)
-    app.setWindowIcon(win.windowIcon())
+    server = listen_for_other_instances(win.show_normal)
     engine.start()
     if settings["autoconnect"]:
         win.set_connected_ui(True)
         engine.connect_port(settings["port"])
     if not args.hidden:
-        win.show()
+        win.show()  # when hidden, the window still appears if no tray turns up (see MainWindow._show_tray)
     code = app.exec()
+    server.close()
     engine.stop()
+    settings.flush()
     return code
 
 

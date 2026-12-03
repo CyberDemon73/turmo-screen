@@ -4,13 +4,18 @@ A mode renders a 480x320 PIL image (render) on the engine thread and builds a Qt
 settings panel (build_settings) on the GUI thread. Simple attribute writes from the
 GUI are picked up by the next rendered frame.
 """
-from PySide6.QtWidgets import QFormLayout, QLabel, QVBoxLayout, QWidget
+import copy
+from pathlib import Path
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QFormLayout, QLabel, QListWidgetItem, QVBoxLayout, QWidget
+
+from ..settings import coerce
 
 
 class Mode:
     id = "base"
     name = "Base"
-    icon = "•"
     description = ""
     DEFAULTS = {}
     # Logical canvas size, set by the engine before each render: (480, 320) or (320, 480).
@@ -24,7 +29,7 @@ class Mode:
         self.settings = settings
         self.cfg = settings.section(self.id)
         for k, v in self.DEFAULTS.items():
-            self.cfg.setdefault(k, v)
+            self.cfg[k] = coerce(self.cfg[k], v) if k in self.cfg else copy.deepcopy(v)
 
     def set(self, key, value):
         self.cfg[key] = value
@@ -64,3 +69,17 @@ def panel(mode):
     outer.addLayout(form)
     outer.addStretch(1)
     return w, form
+
+
+def fill_path_list(list_widget, paths):
+    """Show file paths in a QListWidget by name; the full path is the tooltip and the item's user data."""
+    list_widget.clear()
+    for p in paths:
+        item = QListWidgetItem(Path(p).name)
+        item.setToolTip(p)
+        item.setData(Qt.ItemDataRole.UserRole, p)
+        list_widget.addItem(item)
+
+
+def selected_paths(list_widget):
+    return {i.data(Qt.ItemDataRole.UserRole) for i in list_widget.selectedItems()}

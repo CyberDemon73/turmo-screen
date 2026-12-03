@@ -4,10 +4,11 @@ import random
 import time
 from datetime import datetime
 
+from PIL import ImageDraw
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QCheckBox, QComboBox, QHBoxLayout, QLabel, QPushButton, QSpinBox
 
-from ..draw import (BG, BLUE, CLAWD_COLS, GREEN, MUTED, ORANGE, PANEL, PURPLE, TEXT, W, H, bar, canvas,
+from ..draw import (BG, BLUE, CLAWD_COLS, GREEN, MUTED, ORANGE, PANEL, PURPLE, TEXT, bar, canvas,
                     draw_clawd, fmt_span, fmt_tokens, spark)
 from ..fonts import font
 from ..usage import LimitsWatcher, UsageWatcher
@@ -40,7 +41,6 @@ def reset_text(ts, now):
 class TokensMode(Mode):
     id = "tokens"
     name = "Claude Tokens"
-    icon = "✳"
     description = ("Claude Code usage: live tokens from your local transcripts, plus your plan's 5-hour and "
                    "weekly limits (from your Claude Code login, like its /usage screen).")
     DEFAULTS = {"view": "dashboard", "rotate_seconds": 15, "limits": True}
@@ -106,7 +106,6 @@ class TokensMode(Mode):
         elif view == "eat":
             self._animate_eat(img, s, now)
         else:
-            from PIL import ImageDraw
             x, y, unit = self._clawd_box(view)
             draw_clawd(ImageDraw.Draw(img), x, y, unit, now, s.active(now), BG)
         return img
@@ -130,10 +129,9 @@ class TokensMode(Mode):
         """Map tokens/min to a pleasant pellet rate: 0 when idle, ~1/s at 10K/min, ~6/s at 10M/min."""
         if rate <= 0:
             return 0.0
-        return max(0.4, min(7.0, 1.0 + 1.6 * math.log10(max(1.0, rate / 10_000) )))
+        return max(0.4, min(7.0, 1.0 + 1.6 * math.log10(max(1.0, rate / 10_000))))
 
     def _animate_eat(self, img, s, now):
-        from PIL import ImageDraw
         d = ImageDraw.Draw(img)
         x, y, unit, mx, my, start_x = self._eat_geom()
         dt = 0.0 if self._last_t is None else max(0.0, min(0.5, now - self._last_t))
@@ -206,7 +204,7 @@ class TokensMode(Mode):
 
     def _status_line(self, d, cx, y, s, now, size=18):
         active = s.active(now)
-        st = "Working" if active else self._status(s, now)
+        st = self._status(s, now)
         f = font(size, "semibold")
         tw = d.textlength(st, font=f)
         x = cx - (tw + 16) / 2
@@ -262,7 +260,6 @@ class TokensMode(Mode):
     def _draw_buddy(self, s, now):
         w, h = self.size
         img, d = canvas(BG, self.size)
-        active = s.active(now)
         if self.portrait:
             d.text((w / 2, 60), "Claude Code", font=font(22, "semibold"), fill=TEXT, anchor="ms")
             self._status_line(d, w / 2, 290, s, now, 22)
@@ -364,14 +361,7 @@ class TokensMode(Mode):
 
         # Left column
         d.text((89, 180), "Claude Code", font=font(22, "semibold"), fill=TEXT, anchor="ms")
-        if not s.loaded:
-            st = "Loading…"
-        elif active:
-            st = "Working"
-        elif s.last_time:
-            st = "Idle " + fmt_span(now - s.last_time)
-        else:
-            st = "No data"
+        st = self._status(s, now)
         f = font(18, "semibold")
         tw = d.textlength(st, font=f)
         sx = 89 - (tw + 16) / 2

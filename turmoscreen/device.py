@@ -12,6 +12,7 @@ packet and drops anything else in that packet, so a command is always a separate
 import queue
 import sys
 import threading
+import time
 
 import numpy as np
 import serial
@@ -19,7 +20,7 @@ from serial.tools import list_ports
 
 PANEL_W, PANEL_H = 320, 480
 TILE = 4
-MERGE_GAP_TILES = 3  # gaps up to 12 px are cheaper to resend than to start a new command
+MERGE_GAP_TILES = 4  # gaps up to 16 px are cheaper to resend than to start a new command
 CHUNK = PANEL_W * 8 * 2  # pixel bytes per write, as in the original working driver
 VID, PID = 0x1A86, 0x5722
 
@@ -108,6 +109,37 @@ def changed_mask(px, shadow, tolerance):
     return mask
 
 
+def changed_rects(tiles):
+    """Pixel rectangles (x0, y0, x1, y1) covering the changed tiles with as few commands as possible:
+    runs in a tile row bridge small gaps, and equal runs in consecutive rows become one taller rectangle
+    (each command costs far more than the few pixels it saves: ~0.6 ms measured over USB on Linux)."""
+    rects, open_runs = [], {}  # open_runs: (start, end) -> [first tile row, row after the last]
+    for ty in np.flatnonzero(tiles.any(axis=1)):
+        ty = int(ty)
+        row = np.concatenate(([False], tiles[ty], [False]))
+        edges = np.flatnonzero(row[1:] != row[:-1])
+        runs = []
+        for s, e in zip(edges[::2], edges[1::2]):
+            if runs and s - runs[-1][1] <= MERGE_GAP_TILES:
+                runs[-1][1] = int(e)
+            else:
+                runs.append([int(s), int(e)])
+        still_open = {}
+        for s, e in runs:
+            rect = open_runs.pop((s, e), None)
+            if rect is not None and rect[1] == ty:
+                rect[1] = ty + 1
+            else:
+                if rect is not None:
+                    rects.append(((s, e), rect))
+                rect = [ty, ty + 1]
+            still_open[(s, e)] = rect
+        rects += open_runs.items()
+        open_runs = still_open
+    rects += open_runs.items()
+    return [(s * TILE, y0 * TILE, e * TILE, y1 * TILE) for (s, e), (y0, y1) in rects]
+
+
 class TuringScreen:
     """All serial writes go through one background writer thread, so the next frame can be drawn and
     compared while the current one is still being transmitted (the panel itself is the bottleneck)."""
@@ -167,13 +199,15 @@ class TuringScreen:
     def _enqueue(self, chunks):
         if self._error is not None:
             raise serial.SerialException(f"screen write failed: {self._error}")
-        while True:
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline:
             try:
                 self._q.put(chunks, timeout=0.5)
                 return
             except queue.Full:
                 if self._error is not None or not self._writer.is_alive():
                     raise serial.SerialException(f"screen write failed: {self._error}")
+        raise serial.SerialException("screen write timed out (queue full for 10 s)")
 
     @staticmethod
     def _packet(cmd, x=0, y=0, ex=0, ey=0):
@@ -267,20 +301,9 @@ class TuringScreen:
         tiles = diff.reshape(h // TILE, TILE, w // TILE, TILE).any(axis=(1, 3))
         chunks = []
         shadow = self._shadow.copy()
-        for ty in np.nonzero(tiles.any(axis=1))[0]:
-            row = np.concatenate(([False], tiles[ty], [False]))
-            edges = np.flatnonzero(row[1:] != row[:-1])
-            runs = []
-            for s, e in zip(edges[::2], edges[1::2]):
-                if runs and s - runs[-1][1] <= MERGE_GAP_TILES:  # a command costs ~13 px: bridge small gaps
-                    runs[-1][1] = e
-                else:
-                    runs.append([s, e])
-            y0 = int(ty) * TILE
-            for s, e in runs:
-                x0, x1 = int(s) * TILE, int(e) * TILE
-                chunks += self._region(px, x0, y0, x1 - x0, TILE)
-                shadow[y0:y0 + TILE, x0:x1] = px[y0:y0 + TILE, x0:x1]
+        for x0, y0, x1, y1 in changed_rects(tiles):
+            chunks += self._region(px, x0, y0, x1 - x0, y1 - y0)
+            shadow[y0:y1, x0:x1] = px[y0:y1, x0:x1]
         if chunks:
             self._enqueue(chunks)
         self._shadow = shadow  # untouched tiles keep what the panel really shows

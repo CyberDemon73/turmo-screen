@@ -1,10 +1,13 @@
-"""The "Screen" page: picture, updates, night schedule, device and app options."""
-from PySide6.QtCore import QTime, Qt
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QMessageBox,
-                               QPushButton, QSlider, QSpinBox, QTimeEdit, QVBoxLayout, QWidget)
+"""The "Screen" page: picture, updates, auto-rotate, night schedule, device and app options."""
+from PySide6.QtCore import QTime, QUrl, Qt
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QListWidget,
+                               QListWidgetItem, QMessageBox, QPushButton, QSlider, QSpinBox, QTimeEdit,
+                               QVBoxLayout, QWidget)
 
 from . import autostart
-from .engine import PICTURE_DEFAULTS, night, picture
+from .engine import CYCLE_MIN_SECONDS, PICTURE_DEFAULTS, cycle, night, picture
+from .settings import config_dir
 
 
 def _slider(lo, hi, value, on_change, suffix=""):
@@ -46,6 +49,7 @@ class ScreenPanel(QWidget):
         outer.addLayout(cols)
         left.addWidget(self._picture_box())
         left.addWidget(self._updates_box())
+        left.addWidget(self._rotate_box())
         left.addStretch(1)
         right.addWidget(self._night_box())
         right.addWidget(self._device_box())
@@ -138,6 +142,40 @@ class ScreenPanel(QWidget):
         row.addWidget(redraw)
         row.addWidget(black)
         form.addRow("", row)
+        return box
+
+    # ------------------------------------------------------------ auto-rotate
+    def _set_cycle(self, key, value):
+        self.settings.data.setdefault("cycle", {})[key] = value
+        self.settings.save()
+
+    def _rotate_box(self):
+        box = QGroupBox("Auto-rotate")
+        form = QFormLayout(box)
+        c = cycle(self.settings)
+        on = QCheckBox("Switch between modes by itself")
+        on.setChecked(c["enabled"])
+        on.toggled.connect(lambda v: self._set_cycle("enabled", v))
+        form.addRow("", on)
+        every = QSpinBox()
+        every.setRange(CYCLE_MIN_SECONDS, 3600)
+        every.setSuffix(" s")
+        every.setValue(max(CYCLE_MIN_SECONDS, c["seconds"]))
+        every.valueChanged.connect(lambda v: self._set_cycle("seconds", v))
+        form.addRow("Every:", every)
+        modes = QListWidget()
+        modes.setMaximumHeight(130)
+        modes.setToolTip("Tick the modes to rotate through. With none ticked, all of them take turns.")
+        for m in self.engine.modes.values():
+            item = QListWidgetItem(m.name)
+            item.setData(Qt.ItemDataRole.UserRole, m.id)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Checked if m.id in c["modes"] else Qt.CheckState.Unchecked)
+            modes.addItem(item)
+        modes.itemChanged.connect(lambda _: self._set_cycle("modes", [
+            modes.item(i).data(Qt.ItemDataRole.UserRole) for i in range(modes.count())
+            if modes.item(i).checkState() == Qt.CheckState.Checked]))
+        form.addRow("Modes:", modes)
         return box
 
     # ------------------------------------------------------------ night
@@ -234,4 +272,7 @@ class ScreenPanel(QWidget):
             cb.setChecked(bool(self.settings[key]))
             cb.toggled.connect(lambda v, k=key: self.settings.__setitem__(k, v))
             form.addRow("", cb)
+        folder = QPushButton("Open settings and log folder")
+        folder.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(config_dir()))))
+        form.addRow("", folder)
         return box

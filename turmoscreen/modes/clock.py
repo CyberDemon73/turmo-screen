@@ -6,7 +6,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 from PySide6.QtWidgets import QCheckBox, QComboBox
 
-from ..draw import APPLE_ORANGE, W, H, capsule, draw_mono
+from ..draw import APPLE_ORANGE, W, capsule, draw_mono
 from ..fonts import font
 from .base import Mode, panel
 
@@ -26,7 +26,6 @@ CX, CY, R = 162, 160, 146
 class ClockMode(Mode):
     id = "clock"
     name = "Clock"
-    icon = "🕐"
     description = "An analog clock styled like the macOS Clock widget, or a big lock-screen digital clock."
     DEFAULTS = {"style": "analog", "theme": "dark", "h24": True, "seconds": True, "smooth": True}
 

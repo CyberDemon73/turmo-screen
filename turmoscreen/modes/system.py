@@ -1,11 +1,10 @@
 """System monitor: CPU, memory, network and disk with sparklines."""
 import os
-import time
 from collections import deque
 
 from PIL import Image, ImageDraw
 
-from ..draw import W, H, blend, fmt_span
+from ..draw import blend, message_image
 from ..fonts import font
 from .base import Mode
 
@@ -31,7 +30,6 @@ def _bytes(n):
 class SystemMode(Mode):
     id = "system"
     name = "System"
-    icon = "📊"
     description = "CPU, memory, network and disk usage of this computer."
 
     def __init__(self, settings):
@@ -53,8 +51,8 @@ class SystemMode(Mode):
         down = up = 0.0
         if self._net is not None:
             dt = max(0.001, now - self._net[0])
-            down = (net.bytes_recv - self._net[1]) / dt
-            up = (net.bytes_sent - self._net[2]) / dt
+            down = max(0.0, net.bytes_recv - self._net[1]) / dt
+            up = max(0.0, net.bytes_sent - self._net[2]) / dt
         first = self._net is None
         self._net = (now, net.bytes_recv, net.bytes_sent)
         if first:  # start the graphs flat at the current level instead of zero
@@ -69,7 +67,6 @@ class SystemMode(Mode):
 
     def render(self, now):
         if psutil is None:
-            from ..draw import message_image
             return message_image("psutil not installed", "pip install psutil", size=self.size)
         if now - self._last_sample >= 1.0 or self._frame is None or self._frame.size != self.size:
             if now - self._last_sample >= 1.0 or self._frame is None:
