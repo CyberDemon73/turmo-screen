@@ -56,6 +56,23 @@ class Modes(unittest.TestCase):
         for metric in arena.METRICS:
             modes["arena"].cfg["metric"] = metric
             modes["arena"].render(time.time())
+        from turmoscreen.modes import tasks
+        m, now = modes["tasks"], time.time()
+        for line in ("One today !!! #a ~30m > x > y", "Two tomorrow 5pm", "Three", "Four in 3 weeks", "Five 1 jan"):
+            m.book.add(line)
+        m.book.start(m.book.tasks[0]["id"])
+        for view in tasks.VIEWS:
+            for theme_name in tasks.THEMES:
+                for size in ((480, 320), (320, 480)):
+                    m.cfg.update(view=view, theme=theme_name)
+                    m.size = size
+                    m.render(now)
+        m.cfg["view"] = "mission"
+        for t in list(m.book.tasks):  # five launches one after another, then the empty pad
+            m.book.complete(t["id"], now)
+        for i in range(200):
+            m.render(now + i / 10)
+        self.assertEqual((m._launch, m._queue, m.book.count_today(now)), (None, [], 5))
         w = modes["world"]
         for season in world.SEASONS:
             for weather in world.WEATHERS:
@@ -75,7 +92,8 @@ class Modes(unittest.TestCase):
         path = Path(HOME) / "damaged.json"
         path.write_text(json.dumps({"transition": 5, "spotlight": [], "alerts": {"min_seconds": "x"}, "modes": {
             "gif": {"fit": "smooth", "motion": 3}, "world": {"season": 7}, "opencode": {"view": "nope"},
-            "rain": {"palette": "?"}, "arena": {"metric": "?"}, "reef": {"most": "many"}}}))
+            "rain": {"palette": "?"}, "arena": {"metric": "?"}, "reef": {"most": "many"},
+            "tasks": {"view": "?", "tasks": [1, {"text": "ok", "due": 5}], "history": {"x": 1}, "sort": 4, "xp": "9"}}}))
         modes = create_modes(Settings(path))
         self.assertEqual(modes["gif"].cfg["fit"], "smart")
         for m in modes.values():
@@ -105,7 +123,10 @@ class Running(unittest.TestCase):
         self.start("picture", mode="message", orientation="portrait")
         self.modes["message"].cfg.update(shine=False, text="Hi")
         from turmoscreen.device import to_rgb565
-        want = to_rgb565(self.modes["message"].render(0), True)
+        own = setup("picture-want")[1]["message"]  # not the engine's: a mode may only be drawn by one thread
+        own.cfg.update(shine=False, text="Hi")
+        own.size = (320, 480)
+        want = to_rgb565(own.render(0), True)
         self.assertTrue(until(lambda: (self.panels[-1].fb == want).all()))
 
     def test_unplugged_while_nothing_moves(self):

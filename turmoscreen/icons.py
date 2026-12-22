@@ -220,12 +220,50 @@ def _power(p):
     p.drawLine(_p(12, 3.5), _p(12, 11))
 
 
+def _jobs(p):
+    p.drawPolyline(QPolygonF([_p(3, 6), _p(7, 10), _p(3, 14)]))
+    p.drawLine(_p(3, 19), _p(9, 19))
+    p.drawEllipse(_p(16, 11.5), 5.5, 5.5)
+    p.drawPolyline(QPolygonF([_p(16, 8.5), _p(16, 11.5), _p(18, 13)]))
+
+
+def _repos(p):
+    for x, y in ((7, 5), (7, 19), (17, 8)):
+        p.drawEllipse(_p(x, y), 2.2, 2.2)
+    p.drawLine(_p(7, 7.2), _p(7, 16.8))
+    path = QPainterPath(_p(17, 10.2))
+    path.cubicTo(17, 14.5, 9, 12, 7.4, 16.6)
+    p.drawPath(path)
+
+
+def _network(p):
+    p.drawEllipse(_p(12, 12), 9, 9)
+    p.drawEllipse(_p(12, 12), 4, 9)
+    p.drawLine(_p(3, 12), _p(21, 12))
+
+
+def _devices(p):
+    p.drawRoundedRect(QRectF(4, 3, 10, 18), 2.4, 2.4)
+    p.drawLine(_p(8, 18), _p(10, 18))
+    p.drawPolyline(QPolygonF([_p(17, 6), _p(17, 13)]))
+    p.drawEllipse(_p(17, 16), 2.4, 2.4)
+    p.drawPolyline(QPolygonF([_p(17, 13.6), _p(20.5, 10.5), _p(20.5, 7)]))
+
+
+def _watch(p):
+    path = QPainterPath(_p(2.5, 12))
+    path.cubicTo(6.5, 4.5, 17.5, 4.5, 21.5, 12)
+    path.cubicTo(17.5, 19.5, 6.5, 19.5, 2.5, 12)
+    p.drawPath(path)
+    p.drawEllipse(_p(12, 12), 3, 3)
+
+
 DRAW = {
     "tokens": _tokens, "clock": _clock, "tasks": _tasks, "photo": _photo, "gif": _gif, "timer": _timer,
     "stopwatch": _stopwatch, "system": _system, "message": _message, "screen": _screen,
     "refresh": _refresh, "sun": _sun, "calendar": _calendar, "focus": _focus, "progress": _progress, "life": _life,
     "orbit": _orbit, "opencode": _opencode, "arena": _arena, "world": _world, "reef": _reef, "rain": _rain,
-    "gallery": _gallery, "power": _power,
+    "gallery": _gallery, "power": _power, "jobs": _jobs, "repos": _repos, "network": _network, "watch": _watch, "devices": _devices,
 }
 
 

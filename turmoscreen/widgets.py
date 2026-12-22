@@ -222,16 +222,17 @@ class Gallery(QListWidget):
 class CommandPalette(QDialog):
     """Ctrl+K: type a few letters of a mode or an action, press Enter."""
 
-    def __init__(self, parent, commands):
+    def __init__(self, parent, commands, capture=None):
         super().__init__(parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
         self.setObjectName("palette")
         self._commands = commands  # [(icon, label, words to find it by, function)]
+        self._capture = capture    # what follows a "+" -> a command, or None
         self._chosen = None
         self.setFixedSize(520, 400)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(12, 12, 12, 12)
         self.box = QLineEdit()
-        self.box.setPlaceholderText("Go to a mode or do something…")
+        self.box.setPlaceholderText("Go to a mode, do something, or  + add a task tomorrow 5pm")
         self.box.installEventFilter(self)
         self.box.textChanged.connect(self._fill)
         self.box.returnPressed.connect(self._run)
@@ -249,21 +250,28 @@ class CommandPalette(QDialog):
         self.box.setFocus()
 
     def _fill(self, text):
+        if text.lstrip().startswith("+") and self._capture:
+            command = self._capture(text.lstrip()[1:])
+            self._shown = [command] if command else []
+            self._list()
+            return
         words = text.lower().split()
         found = [c for c in self._commands if all(w in (c[1] + " " + c[2]).lower() for w in words)]
         if words:  # names that start with what was typed come first
             found.sort(key=lambda c: not c[1].lower().startswith(words[0]))
+        self._shown = found
+        self._list()
+
+    def _list(self):
         self.list.clear()
-        for c in found:
-            item = QListWidgetItem(c[0], c[1])
-            item.setData(Qt.ItemDataRole.UserRole, self._commands.index(c))
-            self.list.addItem(item)
+        for c in self._shown:
+            self.list.addItem(QListWidgetItem(c[0], c[1]))
         self.list.setCurrentRow(0)
 
     def _run(self):
-        item = self.list.currentItem()
-        if item is not None:
-            command = self._commands[item.data(Qt.ItemDataRole.UserRole)][3]
+        row = self.list.currentRow()
+        if 0 <= row < len(self._shown):
+            command = self._shown[row][3]
             self.accept()
             command()
 

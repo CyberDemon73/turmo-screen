@@ -9,7 +9,7 @@ import os
 import sys
 import tempfile
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -108,6 +108,88 @@ def demo_gif():
     return str(p)
 
 
+def demo_tasks(mode, now=BASE):
+    mode.cfg.update(tasks=[], history={}, xp=1240, title="Today", accent="orange")
+    book = mode.book
+    book.active = None
+    day = datetime.fromtimestamp(now).date()
+    for i, n in enumerate((3, 5, 2, 6, 4, 0, 3, 7, 1, 4, 5, 2)):
+        if n:
+            mode.cfg["history"][(day - timedelta(days=i + 1)).isoformat()] = [n, n * 15]
+    for line in ("Morning review", "Fix login bug", "Update changelog", "Water plants"):
+        book.complete(book.add(line, now), now - 3600)
+    for line in ("Ship version 2.1 in 95 min !!! #release ~90m > run the tests > build the app > write the notes",
+                 "Reply to client emails in 4 h #mail", "Review pull request #42 tomorrow 10:00 !!", "Call mom tomorrow 18:00 #family",
+                 "Renew the domain in 5 days !!", "Read the new driver docs #release ~120m", "Plan the trip in 30 days !",
+                 "Clean the desk"):
+        book.add(line, now)
+    first = book.tasks[4]["id"]
+    book.toggle_step(first, 0)
+    book.edit(first, spent=2292)
+    book.start(first, now)
+    book.take_launches()
+
+
+class NoPoller:
+    """Stands in for the background checks, so nothing of this computer gets into the pictures."""
+    running = True
+
+    def start(self):
+        pass
+
+    stop = poke = start
+
+
+def demo_work(modes):
+    from turmoscreen.modes.jobs import Job
+    from turmoscreen.modes.repos import Repo
+    for mid in ("jobs", "repos", "network", "watch", "devices"):
+        modes[mid].poller = NoPoller()
+    tracker = modes["jobs"].tracker
+    jobs = []
+    for i, (title, minutes, cpu, mem, count, agent) in enumerate((
+            ("cargo build", 12.4, 742, 3.4, 9, None), ("python3 train.py", 187, 99, 6.1, 1, None),
+            ("pytest", 1.7, 180, 0.4, 4, "claude"), ("ffmpeg", 34, 390, 0.6, 1, None))):
+        job = Job(i, BASE - minutes * 60, agent)
+        job.title, job.cpu, job.mem, job.count, job.total = title, cpu, mem * 2**30, count, 999
+        job.hist.extend(cpu * (0.8 + 0.2 * math.sin(k * 0.7 + i) * math.cos(k * 0.23)) for k in range(60))
+        jobs.append(job)
+    tracker.jobs, tracker.version = tuple(jobs), 1
+    repos = []
+    for name, branch, changed, ahead, hours, subject, days in (
+            ("turmo-screen", "work-modes", 6, 2, 0.4, "Add the Work modes", (0, 2, 5, 0, 1, 3, 0, 0, 4, 6, 2, 3, 5, 8)),
+            ("website", "main", 0, 3, 5, "New pricing page", (1, 0, 0, 0, 2, 0, 0, 1, 0, 0, 3, 0, 0, 3)),
+            ("api-server", "fix-timeouts", 2, 0, 26, "Retry on lost connections", (0, 0, 3, 1, 0, 0, 0, 2, 2, 0, 0, 1, 4, 0)),
+            ("dotfiles", "main", 0, 0, 80, "Shorter prompt", (0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0)),
+            ("notes", "main", 0, 0, 170, "Weekly notes", (0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0)),
+            ("game-jam", "main", 11, 0, 400, "Prototype", (0,) * 14), ("cv", "main", 0, 0, 900, "Update", (0,) * 14),
+            ("scripts", "main", 0, 0, 990, "Backup script", (0,) * 14)):
+        r = Repo("/code/" + name)
+        r.branch, r.changed, r.ahead, r.last, r.subject, r.days = branch, changed, ahead, BASE - hours * 3600, subject, days
+        repos.append(r)
+    modes["repos"].repos, modes["repos"].loaded = tuple(repos), True
+    net = modes["network"]
+    net.addresses = (("vpn", "tun0", "10.8.0.14"), ("real", "eth0", "192.168.1.20"), ("virtual", "docker0", "172.17.0.1"))
+    net.ports = ((22, "sshd", True), (8000, "python3", True), (3000, "node", False), (5432, "postgres", False))
+    net.down, net.up, net.version = 6_400_000, 410_000, 1
+    net.hist.extend((6.4e6 * (0.6 + 0.4 * math.sin(k * 0.31)), 5e5 * (1.2 + math.cos(k * 0.5))) for k in range(60))
+    from turmoscreen.modes.devices import Device
+    seen = modes["devices"].watcher
+    phones = []
+    for kind, name, model, version, battery, charging, minutes, drops in (
+            ("ios", "Work iPhone", "iPhone 15 Pro", "26.2", 82, True, 71, 2), ("android", "Pixel 9", "", "16", 46, False, 12, 0)):
+        d = Device(name, kind, "ok", name, BASE - minutes * 60)
+        d.model, d.version, d.battery, d.charging, d.drops = model, version, battery, charging, drops
+        phones.append(d)
+    seen.devices, seen.scanned, seen.version = tuple(phones), True, 1
+    watch = modes["watch"]
+    watch.cfg.update(command="df -h", every=5)
+    watch.lines = ["Filesystem      Size  Used Avail Use% Mounted on", "/dev/nvme0n1p2  468G  291G  154G  66% /",
+                   "tmpfs            16G  2.1M   16G   1% /dev/shm", "/dev/nvme0n1p1  511M   37M  475M   8% /boot",
+                   "/dev/sda1       3.6T  2.2T  1.3T  64% /data", "backup:/srv     7.2T  5.9T  1.4T  82% /mnt/backup"]
+    watch.changed, watch.at, watch.version, watch._for = {1, 4}, BASE - 3, 1, "df -h"
+
+
 def setup_modes():
     st = Settings(TMP / "settings.json")
     st.data["autoconnect"] = False
@@ -116,9 +198,8 @@ def setup_modes():
     modes["opencode"].watcher = FakeWatcher(demo_opencode())
     modes["rain"].cfg["words"] = "TURMO SCREEN"
     modes["world"].cfg.update(weather="clear", season="autumn")
-    tasks = ["Reply to client emails", "Ship Turmo Screen v1.0", "Buy groceries", "Call mom", "Gym at 7pm",
-             "Review pull request #42", "Book dentist appointment"]
-    modes["tasks"].cfg["tasks"] = [{"id": i, "text": t, "done": i in (1, 3)} for i, t in enumerate(tasks)]
+    demo_tasks(modes["tasks"])
+    demo_work(modes)
     modes["photo"].cfg["paths"] = [demo_photo()]
     modes["gif"].cfg["paths"] = [demo_gif()]
     tm = modes["timer"]
@@ -190,12 +271,30 @@ def main():
     bezel(render(clock, (480, 320))).save(OUT / "modes" / "clock_light.png")
     clock.cfg["theme"] = "dark"
 
-    order = ["opencode", "arena", "tokens", "world", "reef", "rain", "clock", "focus", "calendar", "clock_digital",
-             "timer", "progress", "orbit", "photo", "tasks"]
+    m = modes["tasks"]
+    views = [landscape["tasks"]]
+    task = m.book.get(m.book.active)
+    m._launch = (task, 52, BASE)
+    views.append(m.render(BASE + 1.9).copy())
+    m._launch = None
+    for view in ("map", "board"):
+        m.cfg["view"] = view
+        views.append(m.render(BASE).copy())
+    m.cfg["view"] = "mission"
+    grid([bezel(v) for v in views], 2).save(OUT / "tasks-views.png")
+
+    from turmoscreen.draw import draw_progress, draw_waiting, draw_waiting_live
+    needs = [draw_waiting_live(draw_waiting((480, 320), *who), who[0], 0.7, 42) for who in (
+        ("claude", "Claude", "wants to run a command", "turmo-screen", 0), ("opencode", "opencode", "has a question for you", "website", 0))]
+    needs.append(draw_progress(landscape["world"], "Rendering the trailer", 62, (217, 119, 87)))
+    grid([bezel(v) for v in needs], 3).save(OUT / "needs-you.png")
+
+    order = ["opencode", "arena", "tokens", "tasks", "jobs", "repos", "network", "devices", "watch", "world", "reef", "rain",
+             "clock", "focus", "calendar", "clock_digital", "timer", "photo"]
     grid([bezel(landscape[k]) for k in order], 3).save(OUT / "modes-landscape.png")
 
     portrait = []
-    for mid in ("tokens", "opencode", "world", "reef"):
+    for mid in ("tokens", "tasks", "repos", "world"):
         portrait.append(bezel(render(modes[mid], (320, 480))))
     clock.cfg["style"] = "digital"
     portrait.append(bezel(render(clock, (320, 480))))
@@ -252,6 +351,12 @@ def window_shots(st, modes):
     now = time.time()  # the window runs on the real clock
     modes["tokens"].watcher.stats.last_time = now + 60
     modes["tokens"].watcher.stats.block_end = now + 3 * 3600 + 12 * 60
+    demo_tasks(modes["tasks"], now)
+    for job in modes["jobs"].tracker.jobs:
+        job.started += now - BASE
+    for repo in modes["repos"].repos:
+        repo.last += now - BASE
+    modes["watch"].at = now
     modes["opencode"].watcher.stats.last_time = now
     modes["opencode"].watcher.stats.working_since = now - 260
     engine = Engine(modes, st)
@@ -262,7 +367,7 @@ def window_shots(st, modes):
     engine.start()
     win._on_status("connected", "Connected · COM6")
     win.set_connected_ui(True)
-    shots = [("arena", "app-main.png"), (GALLERY_PAGE, "app-gallery.png"), (SCREEN_PAGE, "app-screen-settings.png")]
+    shots = [("arena", "app-main.png"), ("tasks", "app-tasks.png"), (GALLERY_PAGE, "app-gallery.png"), (SCREEN_PAGE, "app-screen-settings.png")]
 
     for i in range(60):
         win.graph.add({"updates": 57 + 4 * math.sin(i * 1.7), "port": "", "frames": 0, "kbps": 0, "load": 0})

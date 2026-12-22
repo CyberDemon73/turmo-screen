@@ -92,6 +92,7 @@ class MainWindow(QMainWindow):
         engine.statusChanged.connect(self._on_status)
         engine.statsChanged.connect(self._on_stats)
         engine.modeChanged.connect(self._engine_changed_mode)
+        engine.modeWanted.connect(self.select_mode)
 
         for m in modes.values():
             if hasattr(m, "notifier"):  # timers announce when they run out
@@ -319,7 +320,8 @@ class MainWindow(QMainWindow):
         if page == SCREEN_PAGE:
             self.split.setSizes([int(total * 0.35), int(total * 0.65)])
             return  # settings page; the screen keeps showing the current mode
-        self.split.setSizes([int(total * 0.6), int(total * 0.4)])
+        share = self.modes[page].panel_share
+        self.split.setSizes([int(total * (1 - share)), int(total * share)])
         self._show_mode(page)
 
     def _show_mode(self, mode_id):
@@ -384,6 +386,8 @@ class MainWindow(QMainWindow):
     def _commands(self):
         out = [(icon(m.id), m.name, f"{m.group} mode {m.description}", lambda i=m.id: self.select_mode(i))
                for m in self.modes.values()]
+        for m in self.modes.values():
+            out += [(icon(m.id), label, words, run) for label, words, run in m.commands(self.select_mode)]
         screen = icon("screen")
         out += [
             (icon("gallery"), "Gallery", "all modes overview", lambda: self._go(GALLERY_PAGE)),
@@ -394,6 +398,8 @@ class MainWindow(QMainWindow):
             (screen, "Disconnect" if self.connect_btn.isChecked() else "Connect", "port usb", self.connect_btn.toggle),
             (icon("message"), "Test the finish banner", "alert notification",
              lambda: self.engine.banner("Hello from Turmo Screen", "This is what a finished run looks like")),
+            (icon("message"), "Test the “needs you” screen", "alert waiting agent claude", self.engine.show_waiting_demo),
+            (icon("message"), "Dismiss waiting agents", "alert needs you claude opencode", self.engine.dismiss),
         ]
         out += [(icon("sun"), f"Brightness {v}%", "dim bright light", lambda v=v: self.brightness.setValue(v))
                 for v in (10, 25, 50, 75, 100)]
@@ -404,7 +410,10 @@ class MainWindow(QMainWindow):
         return out
 
     def open_palette(self):
-        CommandPalette(self, self._commands()).exec()
+        def capture(text):
+            found = self.modes["tasks"].capture(text)
+            return found and (icon("tasks"), found[0], "", found[1])
+        CommandPalette(self, self._commands(), capture).exec()
 
     def _photos_dropped(self, paths):
         animated = [p for p in paths if is_animated(p)]

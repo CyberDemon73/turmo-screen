@@ -306,6 +306,79 @@ def draw_banner(img, title, text, color, left):
     return img
 
 
+def draw_progress(img, title, percent, color, more=0):
+    """A progress bar across the bottom of `img`."""
+    from .fonts import font
+    img = img.copy()
+    d = ImageDraw.Draw(img)
+    w, h = img.size
+    d.rounded_rectangle((8, h - 46, w - 8, h - 8), radius=12, fill=PANEL, outline=(72, 72, 72))
+    f, label = font(15, "semibold"), f"{percent:.0f}%"
+    d.text((w - 20, h - 26), label, font=f, fill=color, anchor="rs")
+    if more:
+        title = f"{title}  (+{more})"
+    d.text((20, h - 26), ellipsize(title, f, w - 56 - f.getlength(label)), font=f, fill=TEXT, anchor="ls")
+    d.rounded_rectangle((20, h - 20, w - 20, h - 15), radius=2, fill=(72, 72, 72))
+    if percent > 0:
+        d.rounded_rectangle((20, h - 20, 20 + max(5, (w - 40) * percent / 100), h - 15), radius=2, fill=color)
+    return img
+
+
+def draw_waiting(size, agent, name, reason, project, more):
+    """The still part of the picture that takes over while an AI agent waits for the user."""
+    from .fonts import font
+    w, h = size
+    color = CLAWD_COLOR if agent == "claude" else MINT
+    img, d = canvas(BG, size)
+    tall = h > w
+    y = 250 if tall else 196
+    for text, dy, big, fill in ((f"{name} needs you", 0, 34 if not tall else 28, TEXT), (reason, 32, 20 if not tall else 17, color)):
+        while font(big, "bold").getlength(text) > w - 24 and big > 14:
+            big -= 1
+        f = font(big, "bold" if not dy else "semibold")
+        d.text((w / 2, y + dy), ellipsize(text, f, w - 20), font=f, fill=fill, anchor="ms")
+    where = " · ".join(x for x in (project, f"and {more} more waiting" if more else "") if x)
+    d.text((w / 2, y + 60), ellipsize(where, font(15), w - 28), font=font(15), fill=MUTED, anchor="ms")
+    return img
+
+
+def draw_waiting_live(img, agent, t, waited):
+    """What moves on it: the character on its feet, a blinking mark, the clock, and a light running round the edge."""
+    from .fonts import font
+    img = img.copy()
+    d = ImageDraw.Draw(img)
+    w, h = img.size
+    color = CLAWD_COLOR if agent == "claude" else MINT
+    u, y = 8, 96 if h > w else 58
+    x = w // 2 - 17 * u // 2
+    (draw_clawd(d, x, y, u, t, True, BG) if agent == "claude" else draw_bot(d, x, y, u, t, True))
+    if int(t * 2) % 2:
+        d.ellipse((x + 17 * u + 6, y - 30, x + 17 * u + 42, y + 6), fill=APPLE_ORANGE)
+        d.text((x + 17 * u + 24, y - 3), "!", font=font(28, "bold"), fill=BG, anchor="ms")
+    draw_mono(d, (w / 2, h - 26), fmt_clock(waited), font(22, "semibold"), MUTED)
+    around = 2 * (w + h)
+    for k in range(2):  # two lights, opposite each other
+        a = (t * 260 + k * around / 2) % around
+        for i in range(6):
+            p = (a - i * 12) % around
+            px, py = (p, 0) if p < w else (w - 5, p - w) if p < w + h else (w - (p - w - h), h - 5) if p < 2 * w + h else (0, h - (p - 2 * w - h))
+            horizontal = p < w or w + h <= p < 2 * w + h
+            d.rectangle((px, py, px + (11 if horizontal else 4), py + (4 if horizontal else 11)), fill=blend(color, BG, i / 7))
+    return img
+
+
+def draw_waiting_badge(img, agent, count, t):
+    """A small reminder in the corner, once the big picture has made way."""
+    from .fonts import font
+    img = img.copy()
+    d = ImageDraw.Draw(img)
+    w = img.width
+    color = CLAWD_COLOR if agent == "claude" else MINT
+    d.rounded_rectangle((w - 52, 6, w - 6, 30), radius=12, fill=color if int(t) % 2 else blend(color, BG, 0.5), outline=BG, width=2)
+    d.text((w - 29, 24), "!" if count < 2 else f"! {count}", font=font(16, "bold"), fill=BG, anchor="ms")
+    return img
+
+
 def message_image(title, subtitle="", bg=BG, size=(W, H)):
     from .fonts import font
     img, d = canvas(bg, size)

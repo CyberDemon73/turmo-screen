@@ -5,7 +5,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QGroupBox, QHB
                                QListWidgetItem, QMessageBox, QPushButton, QSlider, QSpinBox, QTimeEdit,
                                QVBoxLayout, QWidget)
 
-from . import autostart
+from . import autostart, integrations
 from .device import TRANSITIONS
 from .engine import CYCLE_MIN_SECONDS, PICTURE_DEFAULTS, alerts, cycle, night, picture, spotlight
 from .settings import config_dir
@@ -55,6 +55,7 @@ class ScreenPanel(QWidget):
         left.addWidget(self._rotate_box())
         left.addStretch(1)
         right.addWidget(self._agents_box())
+        right.addWidget(self._links_box())
         right.addWidget(self._night_box())
         right.addWidget(self._device_box())
         right.addWidget(self._app_box())
@@ -198,7 +199,7 @@ class ScreenPanel(QWidget):
         box = QGroupBox("AI agents")
         form = QFormLayout(box)
         a, s = alerts(self.settings), spotlight(self.settings)
-        tell = QCheckBox("Show a banner when Claude or opencode finishes")
+        tell = QCheckBox("Banner when Claude or opencode finishes")
         tell.setChecked(bool(a["enabled"]))
         tell.toggled.connect(lambda v: self._set_in("alerts", "enabled", v))
         form.addRow("", tell)
@@ -208,7 +209,19 @@ class ScreenPanel(QWidget):
         least.setValue(int(a["min_seconds"]))
         least.valueChanged.connect(lambda v: self._set_in("alerts", "min_seconds", v))
         form.addRow("Only if it took over:", least)
-        spot = QCheckBox("Spotlight: switch to the one that is working")
+        wait = QCheckBox("Fill the screen when one waits for me")
+        wait.setChecked(bool(a["waiting"]))
+        wait.setToolTip("Needs the connection to Claude Code or opencode below")
+        wait.toggled.connect(lambda v: self._set_in("alerts", "waiting", v))
+        form.addRow("", wait)
+        big = QSpinBox()
+        big.setRange(0, 3600)
+        big.setSuffix(" s")
+        big.setSpecialValueText("Only a mark in the corner")
+        big.setValue(int(a["takeover"]))
+        big.valueChanged.connect(lambda v: self._set_in("alerts", "takeover", v))
+        form.addRow("Shrink to a mark after:", big)
+        spot = QCheckBox("Spotlight: switch to the one at work")
         spot.setChecked(bool(s["enabled"]))
         spot.toggled.connect(lambda v: self._set_in("spotlight", "enabled", v))
         form.addRow("", spot)
@@ -219,6 +232,40 @@ class ScreenPanel(QWidget):
         hold.valueChanged.connect(lambda v: self._set_in("spotlight", "hold", v))
         form.addRow("Go back after quiet for:", hold)
         return box
+
+    # ------------------------------------------------------------ connections
+    def _links_box(self):
+        box = QGroupBox("Connections")
+        form = QFormLayout(box)
+        for link in integrations.all_links():
+            state, button = QLabel(), QPushButton()
+            state.setObjectName("hint")
+            row = QHBoxLayout()
+            row.addWidget(state, 1)
+            row.addWidget(button)
+            form.addRow(link.name + ":", row)
+
+            def show(link=link, state=state, button=button):
+                on = link.installed()
+                state.setText("connected" if on else "off" if link.available() else "not found")
+                button.setText("Remove…" if on else "Set up…")
+                button.setEnabled(on or link.available())
+            button.clicked.connect(lambda _=False, link=link, show=show: self._change_link(link, show))
+            show()
+        return box
+
+    def _change_link(self, link, show):
+        on = link.installed()
+        text = f"Take the {link.name} connection out again?\n\nOnly what this app added is removed." if on else link.plan()
+        ask = QMessageBox(QMessageBox.Icon.Question, link.name, text, QMessageBox.StandardButton.Cancel, self)
+        yes = ask.addButton("Remove" if on else "Set up", QMessageBox.ButtonRole.AcceptRole)
+        ask.exec()
+        if ask.clickedButton() is yes:
+            try:
+                (link.remove if on else link.install)()
+            except (integrations.Refused, OSError) as e:
+                QMessageBox.warning(self, link.name, str(e))
+        show()
 
     # ------------------------------------------------------------ night
     def _set_night(self, key, value):

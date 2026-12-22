@@ -20,6 +20,7 @@ class Mode:
     description = ""
     DEFAULTS = {}
     group = "Tools"          # section in the app's sidebar
+    panel_share = 0.4        # how much of the window's height its settings start with
     tracks_agent = False     # follows an AI agent: has watch(), busy() and take_finished()
     shows_agents = False     # already shows agents at work, so the spotlight leaves it alone
     link = (CMD_MS, PACKET_MS)  # what a command and a packet cost on the connected screen, in ms
@@ -62,6 +63,17 @@ class Mode:
     def take_transition(self):
         """A transition this mode wants for the frame it just drew (see device.TRANSITIONS), or None."""
         return None
+
+    def take_notices(self, now):
+        """Asked once a second, whatever is on the screen: [(title, text, color)] to show as banners."""
+        return []
+
+    def commands(self, go):
+        """Extra entries for the command palette: [(label, words to find it by, function)]. go(mode id) opens a mode."""
+        return []
+
+    def shutdown(self):
+        """The app is closing."""
 
     # --- modes with tracks_agent
     def watch(self):

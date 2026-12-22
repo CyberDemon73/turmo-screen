@@ -4,10 +4,7 @@
 
 # Turmo Screen
 
-**Turn a cheap 3.5″ USB smart screen into a live dashboard for your AI agents, a tiny living world, a clock, a GIF player and more.**
-
-A cross-platform desktop app with a proper window, live preview and tray icon —
-for **Windows**, **macOS** and **Linux**.
+**A desktop app that turns a cheap 3.5″ USB screen into a live display for your AI agents, tasks, work and more.**
 
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white)
 ![macOS](https://img.shields.io/badge/macOS-supported-000000?logo=apple&logoColor=white)
@@ -20,262 +17,345 @@ for **Windows**, **macOS** and **Linux**.
 
 </div>
 
----
+## What it does
+
+- **Follows your AI agents.** Live token counts for Claude Code and opencode, and a full-screen alert when one of them waits for you.
+- **Runs your tasks.** Write a task in plain words. It stands on a launch pad and takes off when you finish it.
+- **Shows your work.** Long-running commands, git projects, network, connected phones, or the output of any command.
+- **Listens to your scripts.** `turmo --progress 60 "dumping"` puts a progress bar on the screen from any terminal.
+- **Looks good when idle.** Clocks, GIFs, photos and living scenes, updated up to 60 times a second.
+
+There are 24 screens ("modes"), each with a landscape and a portrait layout.
 
 ## Contents
 
-- [Highlights](#highlights)
-- [Display modes](#display-modes)
-- [The app](#the-app)
-- [Supported hardware](#supported-hardware)
-- [Platform support](#platform-support)
-- [Installation](#installation)
-- [Usage](#usage)
-- [Performance](#performance)
-- [How it works](#how-it-works)
-- [Project structure](#project-structure)
-- [Adding your own mode](#adding-your-own-mode)
-- [Troubleshooting](#troubleshooting)
-- [License](#license)
-- [Acknowledgements](#acknowledgements)
+**Use it:** [Quick start](#quick-start) · [Modes](#modes) · [Tasks](#tasks) · [Agent alerts](#agent-alerts) · [The turmo command](#the-turmo-command) · [The app](#the-app) · [Privacy](#privacy) · [Troubleshooting](#troubleshooting)
+
+**Know more:** [Supported screens](#supported-screens) · [Platforms](#platforms) · [Build a standalone app](#build-a-standalone-app) · [Performance](#performance) · [How it works](#how-it-works) · [Development](#development) · [What's new](#whats-new)
 
 ---
 
-## Highlights
+## Quick start
 
-- 🧠 **Live AI trackers** — Claude Code and opencode side by side: tokens by type, models, burn rate, 7-day chart, and for opencode also speed, time to first token, tools, errors and an estimated value. Read from local files; message text is never used.
-- 🥊 **Agents on stage** — a tug-of-war between the two (AI Arena), a banner on the screen when one finishes, and an optional spotlight that switches to whichever is working.
-- 🌍 **Living screens** — *Little World* follows your real time of day, moon phase and processor load, and grows a forest out of today's tokens. In *Token Reef* every AI model is a fish. *Code Rain* hides your own words.
-- 🖥️ **19 display modes** in five groups, each with a landscape and a portrait layout.
-- ⚡ **60 updates per second** — a driver that sends small slices 60 times a second, most visible changes first, timed by the screen's own receipts.
-- 🎞 **Fluid GIFs** — removes GIF flicker, computes in-between frames by following the motion, and picks the biggest size your screen can keep up with.
-- 🎛️ **Deep screen control** — brightness, power, warmth, contrast, saturation, grayscale, invert, mirror, frame-rate cap, freeze, periodic full refresh, night schedule and firmware reboot.
-- 🪟 **A real desktop app** — live gallery of all modes, search, a Ctrl+K command palette, live preview, drag-and-drop photos and GIFs, tray / menu-bar icon, start at login, auto-reconnect when the screen is unplugged.
-- 🌍 **Cross-platform** — one Python codebase for Windows, macOS and Linux, packaged as a native `.exe` / `.app` with PyInstaller.
+You need a [supported screen](#supported-screens) and **Python 3.9 or newer**.
 
----
-
-## Display modes
-
-<p align="center">
-  <img src="docs/images/modes-landscape.png" alt="All display modes in landscape" width="100%">
-</p>
-
-| Mode | What it shows |
-|---|---|
-| ✳ **Claude Tokens** | Tokens used today (input, output, cache write, cache read), messages, the current 5-hour window with time to reset, burn rate per minute and the last 7 days. The spark animates while Claude Code is working and breathes when idle. |
-| 🤖 **OpenCode** | The same for opencode, in five views: dashboard, models, activity (hours, tools, errors), a robot typing tokens, and OpenCode Go plan limits (optional). |
-| 🥊 **AI Arena** | Claude and opencode pull a rope; the flag moves towards whoever used more tokens today, per minute, or in replies. |
-| 🌍 **Little World** | A landscape with your real sunrise, sunset and moon. Rain and storms come with processor load, the forest grows with today's tokens, and both agents go for a walk while they work. |
-| 🐠 **Token Reef** | Every model used today is a fish, sized by its tokens. Warm colours are Claude's, cool ones opencode's. |
-| 🌧 **Code Rain** | Falling code with your own words hidden in it. |
-| 🕐 **Clock** | An analog clock in the style of the macOS Clock widget with a smooth sweeping second hand, or a large lock-screen-style digital clock. Dark and light themes, 12/24-hour. |
-| ✅ **Tasks** | A to-do list in the style of Apple Reminders — add tasks, tick them off, reorder by dragging, six accent colors, dark/light theme, progress counter. |
-| 🖼 **Photo** | A single photo or a slideshow, cropped to fill or fitted on a blurred backdrop. |
-| 🎞 **GIF** | Animated GIF / WebP / PNG. *Smart* size with *Fluid* (in-between frames), *Balanced* or *Big picture* motion, optional blurred backdrop, speed control and several GIFs in rotation. |
-| ⏳ **Timer** | Countdown with a progress ring and presets. Flashes, beeps and sends a notification when time is up. |
-| ⏱ **Stopwatch** | Stopwatch with laps; fastest and slowest laps highlighted. |
-| 📊 **System** | CPU, memory, network and disk usage with live graphs. |
-| 💬 **Message** | Your own text, auto-sized to fill the screen — "In a meeting", "Do not disturb"… |
-| 📅 **Calendar** | This month at a glance, with countdowns to your own dates (deadlines, birthdays, trips; one-off or every year). |
-| 🎯 **Focus** | Pomodoro timer: focus sessions, short breaks and a long break after a few rounds, with a count of the sessions finished today. |
-| 📈 **Progress** | How far along the day (or your workday), week, month and year are, plus progress towards a goal date of your own. |
-| 🧬 **Life** | Conway's Game of Life as an ambient screen: a fleet of spaceships (fast) or a random soup (busy, slower). Starts over by itself when the board settles. |
-| 🪐 **Orbit** | A small solar system in motion, built around the panel's limits so it runs at a fluid 60 fps. |
-
-### Live animation
-
-<p align="center">
-  <img src="docs/images/tokens-live.gif" alt="The Claude Tokens dashboard with the animated spark" width="540">
-</p>
-
-### Portrait
-
-Every mode has a dedicated portrait layout — not a squeezed landscape one.
-
-<p align="center">
-  <img src="docs/images/modes-portrait.png" alt="Modes in portrait orientation" width="100%">
-</p>
-
-### Themes
-
-<p align="center">
-  <img src="docs/images/modes/clock.png" alt="Analog clock, dark theme" width="32%">
-  <img src="docs/images/modes/clock_light.png" alt="Analog clock, light theme" width="32%">
-  <img src="docs/images/modes/clock_digital.png" alt="Digital clock" width="32%">
-</p>
-
----
-
-## The app
-
-A sidebar with the modes and a search box, a live preview of exactly what's on the screen, and the selected mode's
-settings. **Gallery** shows every mode live; **Ctrl+K** opens the command palette (modes, brightness, orientation,
-transitions…); **Ctrl+←/→** steps through the modes.
-The top bar connects to the screen (auto-detected) and controls brightness, orientation and power.
-
-<p align="center">
-  <img src="docs/images/app-main.png" alt="Turmo Screen app window with the AI Arena mode" width="100%">
-</p>
-
-The gallery, with a live picture of every mode:
-
-<p align="center">
-  <img src="docs/images/app-gallery.png" alt="Turmo Screen app window with the gallery" width="100%">
-</p>
-
-The **Screen** page holds the deeper display controls:
-
-<p align="center">
-  <img src="docs/images/app-screen-settings.png" alt="Turmo Screen app window — Screen settings page" width="100%">
-</p>
-
-| Section | Options |
-|---|---|
-| **Picture** | Warmth, contrast, saturation, black & white, invert colors, mirror image |
-| **Updates** | Max frame rate (1–60 fps), the transition between modes, full refresh every N minutes, freeze screen, black screen, redraw now |
-| **Auto-rotate** | Switch between modes by itself every N seconds; tick the modes that take part |
-| **AI agents** | Banner when Claude or opencode finishes a longer run; spotlight that switches to the one at work and back |
-| **Night schedule** | Dim the screen or turn it off between two times |
-| **Device** | Detected model, port, live data rate and fps, reboot screen |
-| **App** | Start at login (tray only), keep running in the tray when closed, auto-connect on start, open the settings and log folder |
-
-Closing the window keeps Turmo Screen running in the system tray (menu bar on macOS); quit from the tray icon.
-All settings, tasks and playlists are saved automatically.
-
----
-
-## Supported hardware
-
-Turmo Screen drives 3.5″ **"Turing" / "UsbMonitor" smart screens** that use the *revision A* serial protocol —
-small 320×480 IPS panels sold under many names as "PC case monitor", "AIDA64 sub-screen" or "Turing Smart Screen 3.5″".
-
-| | |
-|---|---|
-| **USB ID** | `1a86:5722` (serial number `USB35INCHIPSV2`) |
-| **Panel** | 3.5″ IPS, 320×480, RGB565 |
-| **Connection** | USB serial (CDC-ACM) — `COMx` on Windows, `/dev/cu.usbmodem…` on macOS, `/dev/ttyACM*` on Linux |
-| **Detected models** | UsbMonitor 3.5″ (rev A) and Turing 3.5″ (rev A) |
-
-No vendor software or driver is needed. Close the vendor's app first — only one program can use the port at a time.
-
----
-
-## Platform support
-
-| Platform | Status | Notes |
-|---|---|---|
-| **Windows 10 / 11** | ✅ Tested with hardware | Standalone `TurmoScreen.exe` via `build.py` |
-| **macOS 11+** | 🟡 Supported, not yet verified on hardware | Native window and menu-bar icon; `Turmo Screen.app` via `build.py` |
-| **Linux** (X11 / Wayland) | ✅ Tested with hardware | Needs serial-port permission (see below) |
-
-The GUI is Qt 6 (PySide6), so it uses each platform's native look, tray and notifications.
-Fonts adapt automatically: Segoe UI on Windows, San Francisco on macOS, DejaVu / Noto on Linux.
-
----
-
-## Installation
-
-You need **Python 3.9 or newer**. The launch scripts create a local virtual environment and install the
-dependencies ([`requirements.txt`](requirements.txt): PySide6, pyserial, Pillow, NumPy, psutil) on first run.
-
-### Windows
-
-```bat
-git clone https://github.com/CyberDemon73/turmo-screen.git
-cd turmo-screen
-run.bat
-```
-
-### macOS
+**1. Get the code**
 
 ```bash
 git clone https://github.com/CyberDemon73/turmo-screen.git
 cd turmo-screen
-chmod +x run.sh TurmoScreen.command
-./run.sh            # or double-click TurmoScreen.command in Finder
 ```
 
-### Linux
-
-```bash
-git clone https://github.com/CyberDemon73/turmo-screen.git
-cd turmo-screen
-chmod +x run.sh
-./run.sh
-```
-
-Allow your user to open the screen (once):
+**2. Linux only: allow your user to open the screen** (once)
 
 ```bash
 sudo cp linux/70-turmo-screen.rules /etc/udev/rules.d/
 sudo udevadm control --reload && sudo udevadm trigger
 ```
 
-The rule also stops ModemManager from probing the device. If Qt reports a missing xcb plugin:
-`sudo apt install libxcb-cursor0`.
+**3. Start it**
 
-### Manual setup
-
-```bash
-python -m venv .venv
-.venv/bin/pip install -r requirements.txt      # Windows: .venv\Scripts\pip
-.venv/bin/python -m turmoscreen                  # add --hidden to start in the tray
-```
-
-### Build a standalone app
-
-```bash
-python build.py
-```
-
-| Platform | Output |
+| System | Command |
 |---|---|
-| Windows | `dist/TurmoScreen/TurmoScreen.exe` |
-| macOS | `dist/Turmo Screen.app` (unsigned — open it the first time with right-click → Open) |
-| Linux | `dist/TurmoScreen/TurmoScreen` |
+| Windows | `run.bat` |
+| macOS | `sh run.sh` |
+| Linux | `sh run.sh` |
 
-Build on the platform you're targeting.
+The first start creates a local Python environment and installs what the app needs. After that:
+
+1. Plug in the screen. The app finds it and connects by itself.
+2. Pick a mode in the sidebar. The preview shows exactly what is on the screen.
+3. Change the mode's options below the preview. They apply at once.
+
+Close the screen vendor's own app first: only one program can use the screen at a time.
 
 ---
 
-## Usage
+## Modes
 
-1. Plug in the screen and start Turmo Screen — it finds the screen and connects automatically.
-2. Pick a mode in the sidebar. The preview shows exactly what's on the screen.
-3. Adjust the mode's options below the preview; changes appear on the screen immediately.
-4. Use the top bar for brightness, orientation (landscape, portrait, or either flipped) and power.
-5. Open **Screen** for picture tuning, the night schedule, frame-rate cap and start-at-login.
+<p align="center">
+  <img src="docs/images/modes-landscape.png" alt="Eighteen of the modes in landscape" width="100%">
+</p>
 
-**Tips**
+### AI
 
-- Drag photos or GIFs onto the preview to show them instantly — animated files open in GIF mode, still images in Photo mode.
-- In **Tasks**: press Enter to add, tick to complete, double-click to edit, drag to reorder.
-- The **Claude Tokens** mode reads `~/.claude/projects/**/*.jsonl` (respects `CLAUDE_CONFIG_DIR`). Nothing leaves your computer.
-- The **OpenCode** mode opens opencode's own database (`~/.local/share/opencode/`) read-only. Two things use the network: the public price list from models.dev for the estimated value (can be turned off), and the Go plan limits (off unless you turn them on).
-- Settings live in `%APPDATA%\Turmo Screen` (Windows), `~/Library/Application Support/Turmo Screen` (macOS) or `~/.config/turmoscreen` (Linux).
+| Mode | What it shows |
+|---|---|
+| **Claude Tokens** | Today's tokens by type, burn rate, the last 7 days, and your plan's 5-hour and weekly limits |
+| **OpenCode** | The same for opencode, plus models, speed, tools, errors and what it would cost at public API prices |
+| **AI Arena** | Claude and opencode in a tug-of-war over who used more tokens |
+
+### Work
+
+| Mode | What it shows |
+|---|---|
+| **Tasks** | Your to-dos as a launch pad, star map, board or list. See [Tasks](#tasks) |
+| **Long Runs** | Commands running in your terminals, how long and how busy, with a banner when a long one ends |
+| **Repos** | Your git projects: uncommitted changes, unpushed commits, and the last two weeks |
+| **Network** | Your IP addresses (VPN first), live traffic, and which programs listen on which ports |
+| **Devices** | Phones on your USB cables: battery, model, iOS or Android version, and a banner when one drops off |
+| **Watch** | Any command of yours, repeated every few seconds, with changed lines lit up. A single number gets a graph |
+
+### Time
+
+| Mode | What it shows |
+|---|---|
+| **Clock** | An analog or large digital clock, dark or light |
+| **Calendar** | This month, with countdowns to your own dates |
+| **Focus** | A Pomodoro timer that counts today's sessions |
+| **Timer** | A countdown that flashes and notifies you at the end |
+| **Stopwatch** | A stopwatch with laps |
+| **Progress** | How much of the day, week, month and year is gone |
+
+### Ambient
+
+| Mode | What it shows |
+|---|---|
+| **Little World** | A landscape with your real time of day and moon. It storms when the processor is busy, and today's tokens grow the forest |
+| **Token Reef** | An aquarium where every AI model you used today is a fish |
+| **Orbit** | A small solar system |
+| **Code Rain** | Falling code with your own words hidden in it |
+| **Life** | Conway's Game of Life |
+
+### Media and tools
+
+| Mode | What it shows |
+|---|---|
+| **GIF** | Animated GIF, WebP and PNG files, cleaned up and sized to play smoothly |
+| **Photo** | One photo or a slideshow |
+| **System** | Processor, memory, network and disk use |
+| **Message** | Your own text, such as "In a meeting" |
+
+### Portrait
+
+Every mode also has a layout made for portrait:
+
+<p align="center">
+  <img src="docs/images/modes-portrait.png" alt="Modes in portrait orientation" width="100%">
+</p>
+
+---
+
+## Tasks
+
+<p align="center">
+  <img src="docs/images/tasks-views.png" alt="Tasks: launch pad, a launch, star map and board" width="100%">
+</p>
+
+Type a task the way you would say it, on the Tasks page or anywhere in the app with **Ctrl+K** and a leading `+`:
+
+| You type | You get |
+|---|---|
+| `Send report tomorrow 5pm` | A task due tomorrow at 17:00, with a reminder on the screen |
+| `Pay rent every month !!` | A monthly task with medium priority (`!` is low, `!!!` is high) |
+| `Write docs #work ~45m` | The tag *work* and a 45-minute plan for the task timer |
+| `Release > test > build > publish` | A task with three steps |
+
+Dates can be `today`, `tonight`, `friday`, `next monday`, `in 3 days`, `in 20 min`, `24 dec` or `2027-01-31`.
+
+Every finished task lights a star in the constellation of the day and earns points.
+
+---
+
+## Agent alerts
+
+<p align="center">
+  <img src="docs/images/needs-you.png" alt="Claude needs you, opencode needs you, and a progress bar" width="100%">
+</p>
+
+When Claude Code or opencode asks for permission or has a question, the whole screen tells you. After 90 seconds it shrinks to
+a small mark in the corner, and it goes away once you have answered.
+
+**To switch it on:** open **Screen → Connections** and press **Set up…** next to Claude Code or opencode. The app first shows
+what it will change. You can remove it in the same place.
+
+| For | What is added |
+|---|---|
+| Claude Code | Three hooks in Claude Code's `settings.json`; a copy of the old file is kept next to it |
+| opencode 2 | One plugin file in opencode's `plugins` folder |
+
+They pass on which kind of tool is asking and the name of the folder, never the command or the text. They can't approve,
+block or change anything.
+
+To see what it looks like, press **Ctrl+K** and choose *Test the "needs you" screen*.
+
+---
+
+## The turmo command
+
+`turmo` lets any script or terminal use the screen while the app is running. Switch it on under **Screen → Connections**.
+
+| Command | What happens |
+|---|---|
+| `turmo "scan finished" --text "12 hosts" --color green` | Shows a banner |
+| `turmo --progress 60 "dumping"` | Shows a progress bar; `100` ends it, `--fail` ends it in red |
+| `turmo --run make -j8` | Runs the command as usual, then shows whether it worked |
+| `turmo --task "call mom tomorrow 5pm"` | Adds a task |
+| `turmo --mode clock` | Switches the screen to a mode |
+
+For example, in a script:
+
+```bash
+for i in $(seq 1 10); do
+    ./step.sh "$i"
+    turmo --progress $((i * 10)) "processing"
+done
+```
+
+If the app is closed, `turmo` prints a short note and returns 1. Commands started with `--run` run either way and keep their
+own exit code.
+
+---
+
+## The app
+
+<p align="center">
+  <img src="docs/images/app-tasks.png" alt="Turmo Screen app window with the Tasks page" width="100%">
+</p>
+
+| Shortcut | What it does |
+|---|---|
+| **Ctrl+K** | Finds any mode or action; start with `+` to add a task |
+| **Ctrl+G** | Opens the gallery, with a live picture of every mode |
+| **Ctrl+F** | Searches the modes |
+| **Ctrl+←** / **Ctrl+→** | Steps through the modes |
+
+You can also drag a photo or GIF onto the preview to show it. Closing the window keeps the app running in the system tray (the
+menu bar on macOS); quit from the tray icon.
+
+<details>
+<summary><b>More pictures of the app</b></summary>
+
+<p align="center">
+  <img src="docs/images/app-main.png" alt="App window with the AI Arena mode" width="100%">
+  <img src="docs/images/app-gallery.png" alt="App window with the gallery" width="100%">
+  <img src="docs/images/app-screen-settings.png" alt="App window with the Screen page" width="100%">
+</p>
+
+</details>
+
+The top bar has brightness, orientation and power. Everything else about the display is on the **Screen** page:
+
+| Section | What you can set |
+|---|---|
+| **Picture** | Warmth, contrast, saturation, black and white, inverted colors, mirror image |
+| **Updates** | Frame-rate limit, the effect between modes, periodic full refresh, freeze |
+| **Auto-rotate** | Switch between the modes you tick every few seconds |
+| **AI agents** | Banner when an agent finishes, full-screen alert when one waits, and switching to the one at work |
+| **Connections** | Claude Code, opencode and the `turmo` command |
+| **Night schedule** | Dim the screen or turn it off between two times |
+| **Device** | Model, port, data rate, and rebooting the screen |
+| **App** | Start at login, keep running in the tray, connect on start |
+
+---
+
+## Privacy
+
+The app reads its data from your own computer and has no account or tracking of its own. It never shows or stores your
+conversations with Claude or opencode.
+
+It uses the internet for three things, each with its own switch:
+
+| What | Where it connects | At first |
+|---|---|---|
+| Claude plan limits | Anthropic, with your Claude Code login | On |
+| Model prices, for opencode's estimated cost | models.dev | On |
+| OpenCode Go plan limits | opencode.ai, with your opencode login | Off |
+
+Commands that you run in **Watch** can of course use the network themselves.
+
+Other things worth knowing:
+
+- **Long Runs** shows the names of programs and scripts, never the full command line, because that can hold passwords.
+- **Repos** only reads. It doesn't fetch, and it skips projects whose own git settings could start other programs.
+- **Devices** never makes a phone show a prompt. An iPhone shows its details only if it already trusts this computer.
+- **`turmo` and the agent alerts** use small files in a private folder of the app, not a network port.
+
+| System | Where settings and tasks are kept |
+|---|---|
+| Windows | `%APPDATA%\Turmo Screen` |
+| macOS | `~/Library/Application Support/Turmo Screen` |
+| Linux | `~/.config/turmoscreen` |
+
+---
+
+## Troubleshooting
+
+| Problem | What to do |
+|---|---|
+| **The port is busy or not permitted** | Close the vendor's app or a second Turmo Screen. On Linux, do step 2 of the [quick start](#quick-start). |
+| **Screen not found** | Plug it in again and press ⟳ next to the port list. It should appear as USB device `1a86:5722`. |
+| **Garbled picture** | Use **Screen → Reboot screen**, or plug it in again. |
+| **Animation is slow** | Full-screen motion is limited by the hardware, see [Performance](#performance). For GIFs, use the size *Smart*. |
+| **No Claude or opencode data** | The agent must have run on this computer. The mode's page shows the folder or database it looks in. |
+| **No agent alert** | Check that **Screen → Connections** says it is on, then restart the agent. |
+| **`turmo`: command not found** | On macOS and Linux, add `~/.local/bin` to your `PATH`. |
+| **An Android phone shows no details** | Turn on USB debugging and start adb once with `adb devices`. |
+| **Linux: missing xcb plugin** | `sudo apt install libxcb-cursor0` |
+| **Windows: taskbar shows the Python icon** | Unpin the app and pin it again. |
+
+---
+
+## Supported screens
+
+3.5″ **"Turing" / "UsbMonitor"** screens that use the *revision A* protocol. They are sold under many names, such as "PC case
+monitor", "AIDA64 sub-screen" or "Turing Smart Screen 3.5″".
+
+| | |
+|---|---|
+| **USB ID** | `1a86:5722` (serial number `USB35INCHIPSV2`) |
+| **Panel** | 3.5″ IPS, 480×320 pixels, 65,536 colors |
+| **Connection** | USB serial: `COMx` on Windows, `/dev/cu.usbmodem…` on macOS, `/dev/ttyACM*` on Linux |
+
+No vendor software or driver is needed.
+
+## Platforms
+
+| System | Tested with a real screen |
+|---|---|
+| **Linux** (X11, Wayland) | Yes, version 2.0. The features new in 2.1 and 2.2 have been tested on a simulated screen so far |
+| **Windows 10, 11** | Yes, version 1. Version 2 has not been tested there yet |
+| **macOS 11 or newer** | Not yet |
+
+**Devices** works best on Linux. Elsewhere it needs `adb` for Android phones or the libimobiledevice tools for iPhones, and it
+doesn't show recovery, DFU or fastboot modes.
+
+## Build a standalone app
+
+After the first start, build on the system you want the app for:
+
+```bash
+.venv/bin/python build.py            # Windows: .venv\Scripts\python build.py
+```
+
+| System | Result |
+|---|---|
+| Windows | `dist/TurmoScreen/TurmoScreen.exe` |
+| macOS | `dist/Turmo Screen.app` (unsigned: the first time, right-click it and choose Open) |
+| Linux | `dist/TurmoScreen/TurmoScreen` |
 
 ---
 
 ## Performance
 
-The panel takes one 64-byte USB packet every ~0.29 ms, about **220 KB/s**, whatever the packet holds. A full
-480×320 picture is 300 KB, so repainting everything takes 1.4 s. Full-screen 60 fps would need 18 MB/s, fifteen times
-what its USB connection can carry, so no software can do it.
+**In short:** small moving parts run at up to 60 frames per second. Repainting the whole screen takes 1.4 seconds, and no
+software can change that: the USB connection carries about 220 KB per second, and a full picture is 300 KB.
 
-What is possible is **60 updates per second**, each carrying the changes that matter most. The numbers below were
-measured on a real screen on Linux in a virtual machine, where commands are slow; expect the same or better elsewhere.
+The app therefore sends 60 small updates per second, with the most visible changes first.
 
-| Mode | Updates per second | Frames that arrive complete |
-|---|---|---|
-| Claude Tokens, Arena, Focus, Timer, Message, Orbit | as needed, up to 60 | **59–60** per second |
-| Little World | up to 60 | ~57 |
-| Stopwatch (hundredths running) | 60 | ~54 |
-| Code Rain | 60 | ~50 |
-| Clock (sweeping hand, 30 steps per second) | 60 | ~35 |
-| Token Reef (seven fish) | 60 | ~32–38 |
+| Mode | Complete frames per second |
+|---|---|
+| Claude Tokens, Arena, Focus, Timer, Message, Orbit | **59–60** |
+| Little World | 57 |
+| Stopwatch | 54 |
+| Code Rain | 50 |
+| Clock with a sweeping hand | 35 |
+| Token Reef with seven fish | 32–38 |
 
-GIFs, with the size that *Smart* chose by itself:
+<details>
+<summary><b>GIFs, and modes measured on a simulated screen</b></summary>
+
+GIFs at the size that *Smart* chose by itself, unless noted:
 
 | Clip | Size and frame rate | Part of the picture that lags, on average |
 |---|---|---|
@@ -284,7 +364,21 @@ GIFs, with the size that *Smart* chose by itself:
 | Rotating earth, *Big picture* | 260×260 at 11 fps | 13 % |
 | Old film of a horse, grain everywhere | 172×112 at 10 fps | 32 % |
 
-Clips with a still background look best; film grain and camera movement change every pixel and are the hardest case.
+A still background plays best. Film grain and camera movement change every pixel and are the hardest case.
+
+These were measured on a simulated screen with the same timing, not on the real one. The more is moving, the lower the number:
+
+| Mode | Complete frames per second |
+|---|---|
+| Tasks, launch pad | 53–60 |
+| Tasks, during a launch | 31–38 |
+| Tasks, star map | 26–60 |
+| Network | 32–60 |
+| Agent alerts | 35–58 |
+
+</details>
+
+All other numbers come from a real screen on Linux in a virtual machine.
 
 ---
 
@@ -329,7 +423,17 @@ flowchart LR
 
 ---
 
-## Project structure
+## Development
+
+```bash
+.venv/bin/python tests/run.py                  # all tests, no screen needed
+.venv/bin/python tests/bench.py tasks          # frame rate on a simulated screen
+.venv/bin/python tests/bench.py tasks --port auto    # the same on the real one
+.venv/bin/python docs/make_screenshots.py      # makes the pictures in this file from demo data
+```
+
+<details>
+<summary><b>Project structure</b></summary>
 
 ```
 turmo-screen/
@@ -343,6 +447,12 @@ turmo-screen/
 │   ├── video.py              # GIF engine: flicker removal, in-between frames, automatic size
 │   ├── usage.py              # Claude Code usage reader
 │   ├── opencode.py           # opencode usage reader, model prices
+│   ├── taskbook.py           # tasks: plain-language entry, repeats, timer, points (no drawing, no Qt)
+│   ├── task_manager.py       # Tasks page of the window
+│   ├── cli.py                # the turmo command (runs on its own, standard library only)
+│   ├── inbox.py              # messages from other programs, waiting agents, progress bars
+│   ├── integrations.py       # sets up and removes the hooks and the command
+│   ├── background.py         # repeating background checks, running programs safely
 │   ├── autostart.py          # start at login (Windows / macOS / Linux)
 │   ├── settings.py           # JSON settings in the platform config folder
 │   ├── draw.py, fonts.py     # drawing helpers, app icon, cross-platform fonts
@@ -358,11 +468,12 @@ turmo-screen/
 └── requirements.txt
 ```
 
----
+</details>
 
-## Adding your own mode
+<details>
+<summary><b>Add your own mode</b></summary>
 
-A mode is a small class: `render()` returns an image, `build_settings()` returns its Qt panel.
+A mode is a small class: `render()` returns a picture, `build_settings()` returns its settings panel.
 
 ```python
 # turmoscreen/modes/hello.py
@@ -392,29 +503,33 @@ class HelloMode(Mode):
         return widget
 ```
 
-Register it in [`turmoscreen/modes/__init__.py`](turmoscreen/modes/__init__.py) by adding `HelloMode` to `MODE_CLASSES`.
+Add `HelloMode` to `MODE_CLASSES` in [`turmoscreen/modes/__init__.py`](turmoscreen/modes/__init__.py).
+
+</details>
 
 ---
 
-## Troubleshooting
+## What's new
 
-| Problem | Fix |
-|---|---|
-| **"COMx is busy or not permitted"** | Another program holds the port — close the vendor's app (or a second Turmo Screen). On Linux install the udev rule. |
-| **Screen not found** | Re-plug it and press ⟳ next to the port list. Check it appears as `1a86:5722`. |
-| **Garbled picture** | Use **Screen → Reboot screen**, or unplug and re-plug. Setting *Full refresh every* to a few minutes also clears leftovers. |
-| **Animation is slow** | Expected for full-screen motion — see [Performance](#performance). Use GIF size *Smart*. |
-| **Taskbar shows the Python icon** | Unpin and re-pin the app; Windows caches icons. |
-| **No opencode data** | opencode must have run on this computer; the database it found is shown in the OpenCode panel. |
-| **No token data** | Claude Code must have run on this computer; check the folder shown in the Claude Tokens panel. |
+**2.2**
+- Full-screen alert when Claude Code or opencode waits for you
+- The `turmo` command for scripts and terminals
+- New mode: Devices
+
+**2.1**
+- Tasks rebuilt as Mission Control, with plain-language entry, reminders, repeats, steps and a timer
+- New modes for work: Long Runs, Repos, Network and Watch
+
+**2.0**
+- New driver with 60 updates per second, and smoother GIFs
+- New modes: OpenCode, AI Arena, Little World, Token Reef and Code Rain
+- New window with a gallery and a command palette
 
 ---
 
 ## License
 
 Released under the [MIT License](LICENSE).
-
----
 
 ## Acknowledgements
 

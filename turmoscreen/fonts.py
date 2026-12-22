@@ -47,10 +47,17 @@ _CANDIDATES = {
         ("/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf", 0, None),
         ("/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf", 0, None),
     ],
+    "mono": [
+        (os.path.join(_WIN, "consola.ttf"), 0, None),
+        ("/System/Library/Fonts/Menlo.ttc", 0, None),
+        ("/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", 0, None),
+        ("/usr/share/fonts/TTF/DejaVuSansMono.ttf", 0, None),
+        ("/usr/share/fonts/dejavu/DejaVuSansMono.ttf", 0, None),
+    ],
 }
 
 _FC_PATTERN = {"light": "sans-serif:light", "regular": "sans-serif",
-               "semibold": "sans-serif:semibold", "bold": "sans-serif:bold"}
+               "semibold": "sans-serif:semibold", "bold": "sans-serif:bold", "mono": "monospace"}
 
 
 @lru_cache(maxsize=None)
@@ -67,7 +74,7 @@ def _fc_match(weight):
 
 @lru_cache(maxsize=None)
 def font(size, weight="regular"):
-    """Return a Pillow font of the given pixel size and weight (light/regular/semibold/bold)."""
+    """Return a Pillow font of the given pixel size and weight (light/regular/semibold/bold/mono)."""
     size = int(round(size))
     cands = list(_CANDIDATES.get(weight, _CANDIDATES["regular"]))
     fc = _fc_match(weight)

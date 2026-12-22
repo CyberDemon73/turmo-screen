@@ -1,6 +1,7 @@
 """Render loop: runs the active mode on a steady clock (up to 60 Hz), applies the screen settings and hands
 the frames to the screen's link thread and to the preview. The GUI talks to it through a command queue.
 """
+import collections
 import logging
 import queue
 import sys
@@ -14,7 +15,8 @@ from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QImage
 
 from .device import TRANSITIONS, TuringScreen, auto_port, find_ports, logical_size
-from .draw import draw_banner, message_image
+from .draw import draw_banner, draw_progress, draw_waiting, draw_waiting_badge, draw_waiting_live, message_image
+from .inbox import AGENTS, Bars, Inbox, Waits, rgb, words
 from .settings import merged
 
 log = logging.getLogger(__name__)
@@ -26,7 +28,10 @@ CYCLE_DEFAULTS = {"enabled": False, "seconds": 30, "modes": []}  # modes: ids to
 CYCLE_MIN_SECONDS = 5
 # AI spotlight: jump to the tracker of whichever agent starts working, and back once it has been quiet
 SPOTLIGHT_DEFAULTS = {"enabled": False, "hold": 30}
-ALERT_DEFAULTS = {"enabled": True, "min_seconds": 20}  # a banner when an agent finishes a longer run
+# A banner when an agent finishes a longer run; the whole screen for `takeover` seconds when one waits for an answer
+ALERT_DEFAULTS = {"enabled": True, "min_seconds": 20, "waiting": True, "takeover": 90}
+GOOD, BAD = (96, 208, 128), (248, 88, 72)
+INBOX_SECONDS = 0.25
 PREVIEW_HZ = 30.0
 BANNER_SECONDS = 7.0
 THUMB_SECONDS = 0.12       # while the gallery is open, one thumbnail this often
@@ -106,6 +111,7 @@ class Engine(QObject):
     statsChanged = Signal(dict)        # see _emit_stats
     modeChanged = Signal(str)          # the engine moved to another mode by itself (auto-rotate, spotlight)
     thumbReady = Signal(str, QImage)   # a gallery thumbnail of a mode
+    modeWanted = Signal(str)           # another program asks for a mode (turmo --mode)
 
     def __init__(self, modes, settings):
         super().__init__()
@@ -125,6 +131,12 @@ class Engine(QObject):
         self._cycle_mark = time.monotonic()
         self._render_error = None  # (mode id, error text) already logged, so a broken mode logs once
         self._banner = None        # (title, text, color, shown at, until)
+        self._waiting = collections.deque(maxlen=5)  # banners that come after it
+        self.inbox, self.waits, self.bars = Inbox(), Waits(), Bars()  # what other programs tell us
+        self._inbox_due = 0.0
+        self._takeover = 0.0       # until when a waiting agent has the whole screen
+        self._wait_picture = None  # (key, picture)
+        self._demo = None
         self._spot_from = None     # mode to return to after the AI spotlight
         self._spot_quiet = 0.0
         self._next_watch = 0.0
@@ -143,12 +155,19 @@ class Engine(QObject):
         # whenever a frame is being drawn.
         sys.setswitchinterval(0.0002)
         self.mode.activate()
+        try:
+            self.inbox.open()
+        except OSError:
+            log.warning("no messages from other programs", exc_info=True)
         self._thread.start()
 
     def stop(self):
         self._stop.set()
         self._wake.set()
         self._thread.join(timeout=10)
+        self.inbox.close()
+        for m in self.modes.values():
+            m.shutdown()
 
     def _post(self, *cmd):
         self._q.put(cmd)
@@ -188,6 +207,13 @@ class Engine(QObject):
         """Show a notice on the screen for a few seconds, over whatever is running."""
         self._post("banner", title, text, tuple(color))
 
+    def dismiss(self):
+        """Forget the agents that wait for an answer."""
+        self._post("dismiss")
+
+    def show_waiting_demo(self):
+        self._post("waiting_demo")
+
     def set_gallery(self, on):
         self._post("gallery", bool(on))
 
@@ -226,6 +252,46 @@ class Engine(QObject):
         if self._switch(nxt):
             self.modeChanged.emit(nxt)
 
+    def _notify(self, title, text, color):
+        """A banner now, or after the one that is showing."""
+        t = time.monotonic()
+        if self._banner is not None and t < self._banner[4]:
+            self._waiting.append((title, text, color))
+        else:
+            self._banner = (title, text, color, t, t + BANNER_SECONDS)
+
+    def _hear(self, t0):
+        """Messages from other programs, and agents that got their answer."""
+        if t0 < self._inbox_due:
+            return
+        self._inbox_due = t0 + INBOX_SECONDS
+        now, jobs = time.time(), self.modes.get("jobs")
+        for m in self.inbox.read(now):
+            kind = m["kind"]
+            if kind in ("wait", "answered"):
+                if self.waits.message(m, now):
+                    self._takeover = t0 + max(0, float(alerts(self.settings)["takeover"]))
+            elif kind == "message":
+                if words(m.get("title")):
+                    self._notify(words(m["title"]), words(m.get("text"), 120), rgb(m))
+            elif kind == "progress":
+                done = self.bars.message(m, now)
+                if done:
+                    title, text, failed = done
+                    self._notify(f"{title} {'failed' if failed else 'done'}", text, BAD if failed else GOOD)
+            elif kind == "ended" and jobs:
+                self._notify(*jobs.run_ended(m, now))
+            elif kind == "task" and "tasks" in self.modes:
+                text = words(m.get("text"), 300)
+                if text and self.modes["tasks"].book.add(text):
+                    self._notify("Task added", text, GOOD)
+            elif kind == "mode" and m.get("mode") in self.modes:
+                self.modeWanted.emit(m["mode"])
+        if self.waits.items:
+            self.waits.check(now)
+        if self.bars.items:
+            self.bars.check(now)
+
     def _watch_agents(self, t0):
         """Once a second: announce agents that finished, and let the spotlight follow the ones that work."""
         if t0 < self._next_watch:
@@ -240,7 +306,10 @@ class Engine(QObject):
         for m in trackers:
             for seconds, title, text, color in m.take_finished():
                 if a["enabled"] and seconds >= a["min_seconds"]:
-                    self._banner = (title, text, color, t0, t0 + BANNER_SECONDS)
+                    self._notify(title, text, color)
+        for m in self.modes.values():
+            for notice in m.take_notices(now):
+                self._notify(*notice)
         if not spot["enabled"]:
             self._spot_from = None
             return
@@ -279,10 +348,17 @@ class Engine(QObject):
         kind = cmd[0]
         if kind == "mode":
             self._spot_from = None  # the user chose: the spotlight must not switch back
+            self._takeover = 0.0
             self._switch(cmd[1])
         elif kind == "banner":
-            t = time.monotonic()
-            self._banner = (*cmd[1:], t, t + BANNER_SECONDS)
+            self._notify(*cmd[1:])
+        elif kind == "dismiss":
+            self.waits.items.clear()
+        elif kind == "waiting_demo":
+            now = time.time()
+            self.waits.message({"kind": "wait", "agent": "claude", "key": f"demo{now}", "tool": "Bash", "project": "this is a test"})
+            self._takeover = time.monotonic() + 8
+            self._demo = f"demo{now}"
         elif kind == "gallery":
             self._thumbs = cmd[1]
         elif kind == "connect":
@@ -379,8 +455,10 @@ class Engine(QObject):
     def _render(self, size):
         mode = self.mode
         mode.size = size
+        wait = self._waiting_now()
+        big = wait is not None and time.monotonic() < self._takeover
         try:
-            img = mode.render(time.time())
+            img = self._draw_wait(wait, size) if big else mode.render(time.time())
             if img.size != size:
                 img = img.resize(size)
             img = adjust(img, picture(self.settings))
@@ -390,14 +468,35 @@ class Engine(QObject):
                 self._render_error = (mode.id, repr(e))
                 log.exception("mode %s failed to render", mode.id)
             img = message_image(f"{mode.name} failed", str(e)[:80], size=size)
+        if wait is not None and not big:
+            img = draw_waiting_badge(img, wait.agent, len(self.waits.items), time.time())
+        bar = self.bars.current
+        if bar and not big:
+            img = draw_progress(img, bar["title"], bar["percent"], bar["color"], len(self.bars.items) - 1)
         if self._banner is not None:
             title, text, color, start, until = self._banner
             t = time.monotonic()
             if t >= until:
                 self._banner = None
+                if self._waiting:
+                    self._notify(*self._waiting.popleft())
             else:
                 img = draw_banner(img, title, text, color, (until - t) / (until - start))
         return img
+
+    def _waiting_now(self):
+        """The agent whose question should be on the screen, or None."""
+        if self._demo and time.monotonic() >= self._takeover:  # a test ends by itself
+            self.waits.items.pop(self._demo, None)
+            self._demo = None
+        return self.waits.current if self.waits.items and alerts(self.settings)["waiting"] else None
+
+    def _draw_wait(self, w, size):
+        more, now = len(self.waits.items) - 1, time.time()
+        key = (w.key, more, size)
+        if self._wait_picture is None or self._wait_picture[0] != key:
+            self._wait_picture = (key, draw_waiting(size, w.agent, AGENTS[w.agent], w.reason, w.project, more))
+        return draw_waiting_live(self._wait_picture[1], w.agent, now, max(0, now - w.at))
 
     def _period(self):
         try:
@@ -405,6 +504,8 @@ class Engine(QObject):
             fps = float(self.mode.fps() or 2.0)
             if self._banner is not None:
                 fps = max(fps, 30.0)
+            if self.waits.items or self.bars.items:
+                fps = 60.0 if time.monotonic() < self._takeover else max(fps, 4.0)
             return max(1.0 / max(0.5, fps), 1.0 / cap)
         except Exception:
             return 0.5
@@ -426,7 +527,7 @@ class Engine(QObject):
             except Exception:
                 log.exception("command failed")
 
-            for step in (self._auto_rotate, self._watch_agents):
+            for step in (self._auto_rotate, self._hear, self._watch_agents):
                 try:
                     step(t0)
                 except Exception:

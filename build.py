@@ -6,6 +6,7 @@
 
 Usage:  python build.py      (run inside the project's .venv)
 """
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -34,6 +35,7 @@ def main():
         "--name", APP_FILE_NAME, "--windowed", "--icon", str(icon),
         "--specpath", str(build),  # keep the generated .spec (it holds absolute paths) out of the project root
         "--collect-submodules", "turmoscreen",
+        "--add-data", f"{ROOT / 'turmoscreen' / 'cli.py'}{os.pathsep}turmoscreen",  # copied out as the turmo command
         str(ROOT / "turmoscreen_app.py"),
     ]
     if sys.platform == "darwin":

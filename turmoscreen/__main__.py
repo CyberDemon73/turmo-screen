@@ -117,7 +117,7 @@ def main():
     setup_logging()
     log.info("%s %s starting", APP_NAME, __version__)
 
-    from . import autostart
+    from . import autostart, integrations
     from .engine import Engine
     from .gui import MainWindow
 
@@ -125,6 +125,10 @@ def main():
         autostart.refresh()
     except Exception:
         log.exception("could not refresh the login entry")
+    try:
+        integrations.refresh()
+    except Exception:
+        log.exception("could not refresh the hooks")
 
     app.setQuitOnLastWindowClosed(False)
     engine = Engine(modes, settings)

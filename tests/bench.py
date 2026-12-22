@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT))
 SECONDS = 4.0
 
 
-def one(mode_id, port, orientation, gif):
+def one(mode_id, port, orientation, gif, options=()):
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
@@ -35,10 +35,16 @@ def one(mode_id, port, orientation, gif):
     if gif:
         modes["gif"].cfg["paths"] = [gif]
     modes["opencode"].watcher.use_prices = False
+    modes[mode_id].cfg.update(o.split("=", 1) for o in options)
     if mode_id == "opencode":
         modes[mode_id].cfg["view"] = "typing"
     if mode_id == "rain":
         modes[mode_id].cfg["words"] = "HELLO"
+    if mode_id == "tasks":
+        book = modes[mode_id].book
+        for line in ("Ship it today 23:59 !!! #work ~60m > one > two", "Reply to emails tomorrow", "Call mom friday !", "Read"):
+            book.add(line)
+        book.start(book.tasks[0]["id"])
     if mode_id in ("timer", "stopwatch", "focus"):
         m = modes[mode_id]
         (m.start_stop if hasattr(m, "start_stop") else m.toggle if hasattr(m, "toggle") else m.start)()
@@ -95,16 +101,18 @@ def main():
     ap.add_argument("--port", default="fake", help="fake (default), auto or a device")
     ap.add_argument("--orientation", default="landscape")
     ap.add_argument("--gif", default="")
+    ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="a setting of the mode, e.g. view=map")
     ap.add_argument("--one", action="store_true", help=argparse.SUPPRESS)
     a = ap.parse_args()
     if a.one:
-        return one(a.modes[0], a.port, a.orientation, a.gif)
+        return one(a.modes[0], a.port, a.orientation, a.gif, a.set)
     from turmoscreen.modes import MODE_CLASSES
     ids = a.modes or [c.id for c in MODE_CLASSES]
 
     def run(mode_id):
         cmd = [sys.executable, __file__, "--one", mode_id, "--port", a.port, "--orientation", a.orientation]
-        r = subprocess.run(cmd + (["--gif", a.gif] if a.gif else []), capture_output=True, text=True, timeout=90)
+        r = subprocess.run(cmd + (["--gif", a.gif] if a.gif else []) + [f"--set={o}" for o in a.set],
+                           capture_output=True, text=True, timeout=90)
         print(r.stdout.strip() or f"{mode_id}: {r.stderr[-600:]}", flush=True)
 
     with ThreadPoolExecutor(4 if a.port == "fake" else 1) as pool:
