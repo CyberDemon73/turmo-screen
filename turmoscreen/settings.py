@@ -40,6 +40,9 @@ DEFAULTS = {
     "picture": {},
     "night": {},
     "cycle": {},
+    "spotlight": {},
+    "alerts": {},
+    "transition": "smart",
     "modes": {},
 }
 LIMITS = {"brightness": (5, 100), "max_fps": (1, 60), "refresh_minutes": (0, 120)}

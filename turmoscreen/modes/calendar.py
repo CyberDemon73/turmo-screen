@@ -55,6 +55,7 @@ def countdown(days):
 class CalendarMode(Mode):
     id = "calendar"
     name = "Calendar"
+    group = "Time"
     description = "This month at a glance, with countdowns to the dates that matter: deadlines, birthdays, trips."
     DEFAULTS = {"events": [], "week_start": "mon", "theme": "dark"}
 

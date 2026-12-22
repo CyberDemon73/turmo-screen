@@ -10,6 +10,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFormLayout, QLabel, QListWidgetItem, QVBoxLayout, QWidget
 
+from ..device import CMD_MS, PACKET_MS
 from ..settings import coerce
 
 
@@ -18,6 +19,11 @@ class Mode:
     name = "Base"
     description = ""
     DEFAULTS = {}
+    group = "Tools"          # section in the app's sidebar
+    tracks_agent = False     # follows an AI agent: has watch(), busy() and take_finished()
+    shows_agents = False     # already shows agents at work, so the spotlight leaves it alone
+    link = (CMD_MS, PACKET_MS)  # what a command and a packet cost on the connected screen, in ms
+    peers = {}               # all modes by id, for the ones that show what others know
     # Logical canvas size, set by the engine before each render: (480, 320) or (320, 480).
     size = (480, 320)
 
@@ -47,6 +53,27 @@ class Mode:
     def render(self, now):
         raise NotImplementedError
 
+    def agents(self):
+        """The two AI agents for the modes that show both: [(tracker mode, its stats, name, colour)]."""
+        from ..draw import CLAWD_COLOR, MINT
+        return [(self.peers[i], self.peers[i].watcher.stats, name, color)
+                for i, name, color in (("tokens", "Claude", CLAWD_COLOR), ("opencode", "opencode", MINT))]
+
+    def take_transition(self):
+        """A transition this mode wants for the frame it just drew (see device.TRANSITIONS), or None."""
+        return None
+
+    # --- modes with tracks_agent
+    def watch(self):
+        """Start following the agent in the background, even while another mode is on the screen."""
+
+    def busy(self, now):
+        return False
+
+    def take_finished(self):
+        """Runs that ended since the last call: [(seconds, title, text, color)]."""
+        return []
+
     def build_settings(self):
         w, _ = panel(self)
         return w
@@ -56,17 +83,21 @@ def panel(mode):
     """A settings panel with a title and description; returns (widget, form layout)."""
     w = QWidget()
     outer = QVBoxLayout(w)
-    outer.setContentsMargins(4, 4, 4, 4)
-    title = QLabel(f"<b style='font-size:15px'>{mode.name}</b>")
+    outer.setContentsMargins(4, 4, 12, 4)
+    title = QLabel(mode.name)
+    title.setObjectName("title")
     outer.addWidget(title)
     if mode.description:
         desc = QLabel(mode.description)
         desc.setWordWrap(True)
-        desc.setStyleSheet("color: palette(placeholder-text);")
+        desc.setObjectName("hint")
         outer.addWidget(desc)
-    form = QFormLayout()
+    holder = QWidget()
+    holder.setMaximumWidth(720)  # long rows are hard to follow on a wide window
+    form = QFormLayout(holder)
     form.setContentsMargins(0, 8, 0, 0)
-    outer.addLayout(form)
+    form.setVerticalSpacing(9)
+    outer.addWidget(holder)
     outer.addStretch(1)
     return w, form
 

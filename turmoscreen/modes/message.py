@@ -1,6 +1,7 @@
 """Message mode: show your own text, sized to fill the screen."""
+import numpy as np
 from PIL import Image, ImageDraw
-from PySide6.QtWidgets import QComboBox, QPlainTextEdit
+from PySide6.QtWidgets import QCheckBox, QComboBox, QPlainTextEdit
 
 from ..fonts import font
 from .base import Mode, panel
@@ -15,19 +16,23 @@ THEMES = {
 }
 
 
+SHINE_EVERY, SHINE_SECONDS = 6.0, 2.6
+
+
 class MessageMode(Mode):
     id = "message"
     name = "Message"
+    group = "Tools"
     description = "Show your own text, like “In a meeting” or “Do not disturb”."
-    DEFAULTS = {"text": "Do not disturb", "theme": "red"}
+    DEFAULTS = {"text": "Do not disturb", "theme": "red", "shine": True}
 
     def __init__(self, settings):
         super().__init__(settings)
         self._key = None
-        self._img = None
+        self._img = self._mask = self._bright = None
 
     def fps(self):
-        return 2.0
+        return 60.0 if self.cfg["shine"] else 2.0
 
     def render(self, now):
         key = (self.cfg["text"], self.cfg["theme"], self.size)
@@ -49,7 +54,32 @@ class MessageMode(Mode):
             d.multiline_text((w / 2, h / 2), text, font=font(size, "bold"), fill=fg, anchor="mm",
                              spacing=size // 6, align="center")
             self._img, self._key = img, key
-        return self._img
+            # Everything the glint needs: where the letters are, and what they look like when lit
+            dark = sum(fg) < 380
+            glow = tuple(min(255, c + 110) for c in fg) if dark else tuple(int(c * 0.45 + b * 0.55) for c, b in zip(fg, bg))
+            a = np.asarray(img, dtype=np.float32)
+            span = np.array(fg, dtype=np.float32) - bg
+            self._mask = np.clip((a - bg) @ span / max(1.0, float(span @ span)), 0, 1)
+            self._bright = np.array(glow, dtype=np.float32) - fg
+        if not self.cfg["shine"]:
+            return self._img
+        return self._shine(now)
+
+    def _shine(self, now):
+        """A narrow slanted light crosses the text every few seconds. Only the strip it touches changes."""
+        w, h = self.size
+        t = (now % SHINE_EVERY) / SHINE_SECONDS
+        if t >= 1:
+            return self._img
+        x = -60 + (w + 120 + h * 0.3) * t
+        x0, x1 = max(0, int(x - h * 0.3 - 14)), min(w, int(x + 14))
+        if x1 <= x0:
+            return self._img
+        yy, xx = np.mgrid[0:h, x0:x1]
+        light = np.clip(1 - np.abs(xx - (x - yy * 0.3)) / 11, 0, 1) * self._mask[:, x0:x1]
+        px = np.asarray(self._img).copy()
+        px[:, x0:x1] = np.clip(px[:, x0:x1] + light[..., None] * self._bright, 0, 255).astype(np.uint8)
+        return Image.fromarray(px)
 
     def build_settings(self):
         w, form = panel(self)
@@ -63,4 +93,8 @@ class MessageMode(Mode):
         theme.setCurrentIndex(max(0, theme.findData(self.cfg["theme"])))
         theme.currentIndexChanged.connect(lambda: self.set("theme", theme.currentData()))
         form.addRow("Colors:", theme)
+        shine = QCheckBox("A light glides through the letters")
+        shine.setChecked(bool(self.cfg["shine"]))
+        shine.toggled.connect(lambda v: self.set("shine", v))
+        form.addRow("", shine)
         return w

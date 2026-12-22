@@ -1,9 +1,9 @@
-"""Render loop: runs the active mode, applies screen settings, pushes frames to the screen and preview.
-
-All serial I/O happens on this one thread; the GUI talks to it through a command queue.
+"""Render loop: runs the active mode on a steady clock (up to 60 Hz), applies the screen settings and hands
+the frames to the screen's link thread and to the preview. The GUI talks to it through a command queue.
 """
 import logging
 import queue
+import sys
 import threading
 import time
 from datetime import datetime
@@ -13,8 +13,8 @@ from PIL import Image, ImageEnhance, ImageOps
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QImage
 
-from .device import TuringScreen, auto_port, logical_size
-from .draw import message_image
+from .device import TRANSITIONS, TuringScreen, auto_port, find_ports, logical_size
+from .draw import draw_banner, message_image
 from .settings import merged
 
 log = logging.getLogger(__name__)
@@ -24,6 +24,12 @@ PICTURE_DEFAULTS = {"warmth": 0, "contrast": 100, "saturation": 100, "grayscale"
 NIGHT_DEFAULTS = {"enabled": False, "start": "22:00", "end": "07:00", "action": "dim", "brightness": 10}
 CYCLE_DEFAULTS = {"enabled": False, "seconds": 30, "modes": []}  # modes: ids to rotate through; empty = all
 CYCLE_MIN_SECONDS = 5
+# AI spotlight: jump to the tracker of whichever agent starts working, and back once it has been quiet
+SPOTLIGHT_DEFAULTS = {"enabled": False, "hold": 30}
+ALERT_DEFAULTS = {"enabled": True, "min_seconds": 20}  # a banner when an agent finishes a longer run
+PREVIEW_HZ = 30.0
+BANNER_SECONDS = 7.0
+THUMB_SECONDS = 0.12       # while the gallery is open, one thumbnail this often
 
 
 def pil_to_qimage(img):
@@ -41,6 +47,14 @@ def night(settings):
 
 def cycle(settings):
     return merged(CYCLE_DEFAULTS, settings.data.get("cycle"))
+
+
+def spotlight(settings):
+    return merged(SPOTLIGHT_DEFAULTS, settings.data.get("spotlight"))
+
+
+def alerts(settings):
+    return merged(ALERT_DEFAULTS, settings.data.get("alerts"))
 
 
 _lut_cache = {}
@@ -89,9 +103,9 @@ def in_window(start, end, now):
 class Engine(QObject):
     frameReady = Signal(QImage)
     statusChanged = Signal(str, str)   # state: disconnected | connecting | connected | error ; message
-    fpsChanged = Signal(float)
-    statsChanged = Signal(dict)        # fps, kbps, total_mb, model, port, paused, night, power
-    modeChanged = Signal(str)          # the engine moved to another mode by itself (auto-rotate)
+    statsChanged = Signal(dict)        # see _emit_stats
+    modeChanged = Signal(str)          # the engine moved to another mode by itself (auto-rotate, spotlight)
+    thumbReady = Signal(str, QImage)   # a gallery thumbnail of a mode
 
     def __init__(self, modes, settings):
         super().__init__()
@@ -104,11 +118,20 @@ class Engine(QObject):
         self.brightness = settings["brightness"]
         self.user_power = True
         self.paused = False
+        self.preview = True        # is anyone looking at the preview?
         self._applied = None       # (power_on, brightness) currently on the panel
         self._last_full = time.monotonic()
         self._next_try = 0.0
         self._cycle_mark = time.monotonic()
         self._render_error = None  # (mode id, error text) already logged, so a broken mode logs once
+        self._banner = None        # (title, text, color, shown at, until)
+        self._spot_from = None     # mode to return to after the AI spotlight
+        self._spot_quiet = 0.0
+        self._next_watch = 0.0
+        self._thumbs = False
+        self._thumb_next = 0.0
+        self._thumb_i = 0
+        self._mark = None          # link counters at the last statistics report
         self._q = queue.Queue()
         self._wake = threading.Event()
         self._stop = threading.Event()
@@ -116,6 +139,9 @@ class Engine(QObject):
 
     # ---------------------------------------------------------------- GUI API
     def start(self):
+        # Hand the interpreter over quickly: with the default 5 ms the link thread misses its 16.7 ms slots
+        # whenever a frame is being drawn.
+        sys.setswitchinterval(0.0002)
         self.mode.activate()
         self._thread.start()
 
@@ -158,6 +184,13 @@ class Engine(QObject):
     def reboot_screen(self):
         self._post("reboot")
 
+    def banner(self, title, text="", color=(217, 119, 87)):
+        """Show a notice on the screen for a few seconds, over whatever is running."""
+        self._post("banner", title, text, tuple(color))
+
+    def set_gallery(self, on):
+        self._post("gallery", bool(on))
+
     # ---------------------------------------------------------------- thread
     def _close(self):
         if self.screen is not None:
@@ -173,11 +206,17 @@ class Engine(QObject):
         self.mode.deactivate()
         self.mode = new
         new.activate()
+        self._transition()
         return True
+
+    def _transition(self, kind=None):
+        if self.screen is not None:
+            kind = kind or self.settings["transition"]
+            self.screen.transition(kind if kind in TRANSITIONS else "smart")
 
     def _auto_rotate(self, t0):
         c = cycle(self.settings)
-        if not c["enabled"]:
+        if not c["enabled"] or self._spot_from is not None:
             self._cycle_mark = t0
             return
         if t0 - self._cycle_mark < max(CYCLE_MIN_SECONDS, c["seconds"]):
@@ -187,10 +226,65 @@ class Engine(QObject):
         if self._switch(nxt):
             self.modeChanged.emit(nxt)
 
+    def _watch_agents(self, t0):
+        """Once a second: announce agents that finished, and let the spotlight follow the ones that work."""
+        if t0 < self._next_watch:
+            return
+        self._next_watch = t0 + 1.0
+        a, spot = alerts(self.settings), spotlight(self.settings)
+        trackers = [m for m in self.modes.values() if m.tracks_agent]
+        if a["enabled"] or spot["enabled"]:
+            for m in trackers:
+                m.watch()
+        now = time.time()
+        for m in trackers:
+            for seconds, title, text, color in m.take_finished():
+                if a["enabled"] and seconds >= a["min_seconds"]:
+                    self._banner = (title, text, color, t0, t0 + BANNER_SECONDS)
+        if not spot["enabled"]:
+            self._spot_from = None
+            return
+        busy = [m.id for m in trackers if m.busy(now)]
+        if busy:
+            self._spot_quiet = t0
+            want = "arena" if len(busy) > 1 and "arena" in self.modes else busy[0]
+            if self._spot_from is None and self.mode.id != want and not self.mode.shows_agents:
+                home = self.mode.id
+                if self._switch(want):
+                    self._spot_from = home
+                    self.modeChanged.emit(want)
+        elif self._spot_from is not None and t0 - self._spot_quiet >= spot["hold"]:
+            home, self._spot_from = self._spot_from, None
+            if self._switch(home):
+                self.modeChanged.emit(home)
+
+    def _render_thumb(self, t0, size):
+        """One gallery thumbnail per call, on this thread, because modes are not safe to render from two."""
+        self._thumb_next = t0 + THUMB_SECONDS
+        ids = [m for m in self.modes if m != self.mode.id]
+        mid = ids[self._thumb_i % len(ids)]
+        self._thumb_i += 1
+        m = self.modes[mid]
+        m.size = size
+        try:
+            if m.tracks_agent:
+                m.watch()
+            img = m.render(time.time())
+        except Exception:
+            log.debug("no thumbnail for %s", mid, exc_info=True)
+            return
+        self.thumbReady.emit(mid, pil_to_qimage(img.resize((size[0] // 2, size[1] // 2), Image.BILINEAR)))
+
     def _handle(self, cmd):
         kind = cmd[0]
         if kind == "mode":
+            self._spot_from = None  # the user chose: the spotlight must not switch back
             self._switch(cmd[1])
+        elif kind == "banner":
+            t = time.monotonic()
+            self._banner = (*cmd[1:], t, t + BANNER_SECONDS)
+        elif kind == "gallery":
+            self._thumbs = cmd[1]
         elif kind == "connect":
             self._close()
             self.want_port = cmd[1]
@@ -241,6 +335,8 @@ class Engine(QObject):
 
     def _try_open(self):
         port = auto_port() if self.want_port == "auto" else self.want_port
+        if port and self.want_port != "auto" and port not in [p[0] for p in find_ports()]:
+            port = auto_port() or port  # the system can give a re-plugged screen another name
         if not port:
             self.statusChanged.emit("connecting", "Looking for the screen… (is it plugged in?)")
             return
@@ -256,12 +352,66 @@ class Engine(QObject):
             self.statusChanged.emit("error", msg)
             return
         self.screen = scr
+        for m in self.modes.values():
+            m.link = (scr.cmd_ms, scr.packet_ms)
         self._applied = None
         self._last_full = time.monotonic()
         self.statusChanged.emit("connected", f"Connected · {port}")
 
+    def _emit_stats(self, now, rendered, is_night, on):
+        scr, prev = self.screen, self._mark
+        totals = (scr, now, scr.slots, scr.frames, scr.bytes_sent, scr.busy_ms) if scr else (None, now, 0, 0, 0, 0)
+        self._mark = totals
+        same = prev is not None and prev[0] is scr
+        dt = max(0.001, now - prev[1]) if same else 1.0
+        rate = [(b - a) / dt if same else 0.0 for a, b in zip(prev[2:], totals[2:])] if prev else [0.0] * 4
+        self.statsChanged.emit({
+            "render": rendered / dt,                        # frames drawn per second
+            "updates": rate[0], "frames": rate[1],          # link slots sent, frames that arrived complete
+            "kbps": rate[2] / 1024, "load": min(1.0, rate[3] / 1000),
+            "backlog": scr.backlog if scr else 0.0,
+            "total_mb": totals[4] / 2**20,
+            "speed": 64 / 1.024 / scr.packet_ms if scr else 0.0,
+            "model": scr.model if scr else "", "port": scr.port if scr else "",
+            "paused": self.paused, "night": is_night, "power": on,
+        })
+
+    def _render(self, size):
+        mode = self.mode
+        mode.size = size
+        try:
+            img = mode.render(time.time())
+            if img.size != size:
+                img = img.resize(size)
+            img = adjust(img, picture(self.settings))
+            self._render_error = None
+        except Exception as e:
+            if self._render_error != (mode.id, repr(e)):
+                self._render_error = (mode.id, repr(e))
+                log.exception("mode %s failed to render", mode.id)
+            img = message_image(f"{mode.name} failed", str(e)[:80], size=size)
+        if self._banner is not None:
+            title, text, color, start, until = self._banner
+            t = time.monotonic()
+            if t >= until:
+                self._banner = None
+            else:
+                img = draw_banner(img, title, text, color, (until - t) / (until - start))
+        return img
+
+    def _period(self):
+        try:
+            cap = max(1, int(self.settings["max_fps"] or 60))
+            fps = float(self.mode.fps() or 2.0)
+            if self._banner is not None:
+                fps = max(fps, 30.0)
+            return max(1.0 / max(0.5, fps), 1.0 / cap)
+        except Exception:
+            return 0.5
+
     def _run(self):
-        frames, mark, sent_mark = 0, time.monotonic(), 0
+        rendered, mark, due, preview_due = 0, time.monotonic(), time.monotonic(), 0.0
+        is_night, on = False, True
         self.statusChanged.emit("disconnected", "Not connected")
         while not self._stop.is_set():
             t0 = time.monotonic()
@@ -276,30 +426,22 @@ class Engine(QObject):
             except Exception:
                 log.exception("command failed")
 
-            try:
-                self._auto_rotate(t0)
-            except Exception:
-                log.exception("auto-rotate failed")
+            for step in (self._auto_rotate, self._watch_agents):
+                try:
+                    step(t0)
+                except Exception:
+                    log.exception("%s failed", step.__name__)
 
             if self.want_port and self.screen is None and t0 >= self._next_try:
                 self._try_open()
                 if self.screen is None:
                     self._next_try = t0 + 3.0
 
-            mode = self.mode
             size = logical_size(self.orientation)
-            mode.size = size
-            try:
-                img = mode.render(time.time())
-                if img.size != size:
-                    img = img.resize(size)
-                img = adjust(img, picture(self.settings))
-                self._render_error = None
-            except Exception as e:
-                if self._render_error != (mode.id, repr(e)):
-                    self._render_error = (mode.id, repr(e))
-                    log.exception("mode %s failed to render", mode.id)
-                img = message_image(f"{mode.name} failed", str(e)[:80], size=size)
+            img = self._render(size)
+            wish = self.mode.take_transition()
+            if wish:
+                self._transition(wish)
 
             on, is_night = True, False
             if self.screen is not None:
@@ -309,44 +451,37 @@ class Engine(QObject):
                     if refresh and t0 - self._last_full >= refresh * 60:
                         self.screen.invalidate()
                         self._last_full = t0
+                    self.screen.tolerance = 1 if self.settings["skip_invisible"] else 0
+                    if self.screen.dither != bool(self.settings["dither"]):
+                        self.screen.dither = bool(self.settings["dither"])
+                        self.screen.invalidate()  # repaint everything in the new style
                     if on and not self.paused:
-                        self.screen.tolerance = 1 if self.settings["skip_invisible"] else 0
-                        if self.screen.dither != bool(self.settings["dither"]):
-                            self.screen.dither = bool(self.settings["dither"])
-                            self.screen.invalidate()  # repaint everything in the new style
                         self.screen.show(img)
+                    else:
+                        self.screen.check()
                 except (serial.SerialException, OSError) as e:
+                    log.warning("screen lost: %s", e)
                     self._close()
                     self.statusChanged.emit("error", f"Screen lost: {e}. Retrying…")
                     self._next_try = time.monotonic() + 2.0
 
-            self.frameReady.emit(pil_to_qimage(img))
-            frames += 1
+            if self.preview and t0 >= preview_due:
+                preview_due = max(preview_due + 1 / PREVIEW_HZ, t0)
+                self.frameReady.emit(pil_to_qimage(img))
+            if self._thumbs and t0 >= self._thumb_next:
+                self._render_thumb(t0, size)
+            rendered += 1
             now = time.monotonic()
-            if now - mark >= 2.0:
-                fps = frames / (now - mark) if self.screen else 0.0
-                total = self.screen.bytes_sent if self.screen else 0
-                self.fpsChanged.emit(fps)
-                self.statsChanged.emit({
-                    "fps": fps,
-                    "kbps": max(0, total - sent_mark) / 1024 / (now - mark) if self.screen else 0.0,
-                    "total_mb": total / 2**20,
-                    "model": self.screen.model if self.screen else "",
-                    "port": self.screen.port if self.screen else "",
-                    "paused": self.paused, "night": is_night, "power": on,
-                })
-                frames, mark, sent_mark = 0, now, total
+            if now - mark >= 1.0:
+                self._emit_stats(now, rendered, is_night, on)
+                rendered, mark = 0, now
 
-            try:
-                cap = max(1, int(self.settings["max_fps"] or 60))
-                mode_fps = mode.fps()
-                if not mode_fps or mode_fps <= 0:
-                    mode_fps = 2.0
-                period = max(1.0 / max(0.5, mode_fps), 1.0 / cap)
-            except Exception:
-                period = 0.5
-            remaining = period - (time.monotonic() - t0)
-            if remaining > 0:
-                self._wake.wait(remaining)
+            # A fixed grid of due times, so small delays don't add up and 60 Hz really is 60 Hz.
+            period = self._period()
+            due = max(due + period, now - period)
+            if self._thumbs:
+                due = min(due, now + THUMB_SECONDS)
+            if due > now and self._wake.wait(due - now):
+                due = time.monotonic()  # woken by a command: draw right away
             self._wake.clear()
         self._close()

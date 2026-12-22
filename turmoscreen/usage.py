@@ -1,4 +1,5 @@
 """Reads Claude Code token usage from its local transcripts (~/.claude/projects/**/*.jsonl)."""
+import bisect
 import json
 import os
 import threading
@@ -23,13 +24,34 @@ def default_roots():
     return out
 
 
-def _parse_ts(s):
+def parse_ts(s):
     try:
         return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
     except Exception:
         return None
 
 
+def day_index(now):
+    """The 8 midnights around the last 7 days: day i runs from [i] to [i + 1], today is the last one."""
+    today = datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0)
+    return [(today + timedelta(days=i)).timestamp() for i in range(-6, 2)]
+
+
+def day_labels(now):
+    today = datetime.fromtimestamp(now).date()
+    return [(today - timedelta(days=6 - i)).strftime("%a")[:2] for i in range(7)]
+
+
+def rates(rows, now):
+    """(tokens and output in the last minute, average per minute over 15, their mix) of the newest rows, each
+    (time, in, out, cache write, cache read)."""
+    last = [r for r in rows if r[0] >= now - 60]
+    recent = [r for r in rows if r[0] >= now - 900]
+    mix = tuple(sum(r[i] for r in recent) for i in range(1, 5))
+    return sum(sum(r[1:5]) for r in last), sum(r[2] for r in last), sum(mix) / 15.0, mix
+
+
+RUN_GAP = 30 * 60  # seconds without a word after which a run counts as over
 KEEP_DAYS = 8           # the screens show at most the last 7 days
 RESCAN_SECONDS = 15     # how often to look for new or newly active transcripts
 HOT_SECONDS = 15 * 60   # transcripts written this recently are re-read on every poll
@@ -44,6 +66,9 @@ class UsageStore:
         self._hot = []        # the ones being written right now
         self._next_scan = 0.0
         self._cutoff = 0.0
+        self._runs = {}       # transcript -> [start, tokens, last message id, last time]
+        self._ended = {}      # transcript -> id of the message that ended the last run
+        self.finished = []    # (seconds, folder, tokens) of runs that just ended
         self.entries = []  # sorted list of (ts, in, out, cache_write, cache_read, model)
 
     def _scan(self, now):
@@ -88,7 +113,7 @@ class UsageStore:
         self._offsets[f] = off + last + 1
         changed = False
         for line in data[:last].split(b"\n"):
-            if b'"usage"' in line and b'"assistant"' in line and self._line(line):
+            if b'"usage"' in line and b'"assistant"' in line and self._line(line, f):
                 changed = True
         return changed
 
@@ -112,7 +137,24 @@ class UsageStore:
             self.entries = sorted(self._by_id.values())
         return changed
 
-    def _line(self, line):
+    def _follow(self, f, obj, msg, mid, ts, total):
+        """Notice when Claude hands back to the user (stop reason "end_turn") and how long it had worked."""
+        if obj.get("isSidechain") or mid == self._ended.get(f):  # a message can take several lines
+            return
+        run = self._runs.get(f)
+        if run is None or ts - run[3] > RUN_GAP:  # a long silence: the earlier run was interrupted
+            run = self._runs[f] = [ts, 0, None, ts]
+        run[3] = ts
+        if mid != run[2]:
+            run[1] += total
+            run[2] = mid
+        if msg.get("stop_reason") == "end_turn":
+            if ts > time.time() - 60:  # not when reading history
+                self.finished.append((ts - run[0], Path(str(obj.get("cwd") or "")).name, run[1]))
+            del self._runs[f]
+            self._ended[f] = mid
+
+    def _line(self, line, f=None):
         try:
             obj = json.loads(line)
         except ValueError:
@@ -127,7 +169,7 @@ class UsageStore:
         model = msg.get("model") or ""
         if not isinstance(usage, dict) or not mid or model == "<synthetic>":
             return False
-        ts = _parse_ts(obj.get("timestamp", ""))
+        ts = parse_ts(obj.get("timestamp", ""))
         if ts is None or ts < self._cutoff:
             return False
         try:
@@ -136,6 +178,8 @@ class UsageStore:
                  str(model))
         except (TypeError, ValueError):
             return False
+        if f is not None:
+            self._follow(f, obj, msg, mid, ts, sum(e[1:5]))
         prev = self._by_id.get(mid)
         if prev is not None and sum(prev[1:5]) >= sum(e[1:5]):
             return False
@@ -163,6 +207,7 @@ class Stats:
     days: list = field(default_factory=lambda: [0] * 7)
     day_names: list = field(default_factory=lambda: [""] * 7)
     loaded: bool = False
+    models: list = field(default_factory=list)   # today: (name, tokens), biggest first
 
     @property
     def today(self):
@@ -173,54 +218,45 @@ class Stats:
 
 
 def compute(entries, now):
-    s = Stats(loaded=True)
-    today = datetime.fromtimestamp(now).date()
-    s.day_names = [(today - timedelta(days=6 - i)).strftime("%a")[:2] for i in range(7)]
+    s = Stats(loaded=True, day_names=day_labels(now))
+    bounds = day_index(now)
+    midnight = bounds[-2]
     block_start = None
     last = 0.0
     bt = 0
-    burn = 0
-    burn_from = now - 15 * 60
-    min_from = now - 60
-    r1 = o1 = 0
-    mix = [0, 0, 0, 0]
-    for ts, i, o, cw, cr, model in entries:
-        total = i + o + cw + cr
-        d = datetime.fromtimestamp(ts).date()
-        di = 6 - (today - d).days
-        if 0 <= di <= 6:
-            s.days[di] += total
-        if d == today:
-            s.t_in += i
-            s.t_out += o
-            s.t_cw += cw
-            s.t_cr += cr
+    day = 0
+    for e in entries:
+        ts = e[0]
+        total = e[1] + e[2] + e[3] + e[4]
+        while day < 7 and ts >= bounds[day + 1]:
+            day += 1
+        if day < 7 and ts >= bounds[day]:
+            s.days[day] += total
+        if midnight <= ts < bounds[-1]:
+            s.t_in += e[1]
+            s.t_out += e[2]
+            s.t_cw += e[3]
+            s.t_cr += e[4]
             s.t_msgs += 1
         if block_start is None or ts >= block_start + 5 * 3600 or ts - last >= 5 * 3600:
             block_start = ts - ts % 3600  # floor to the UTC hour
             bt = 0
         bt += total
         last = ts
-        if ts >= burn_from:
-            burn += total
-            mix[0] += i
-            mix[1] += o
-            mix[2] += cw
-            mix[3] += cr
-        if ts >= min_from:
-            r1 += total
-            o1 += o
     if entries:
         ts, i, o, cw, cr, model = entries[-1]
         s.last_time = ts
         s.last_context = i + cw + cr
         s.model = model
+        models = {}
+        for e in entries[bisect.bisect_left(entries, (midnight,)):]:
+            models[e[5]] = models.get(e[5], 0) + sum(e[1:5])
+        s.models = sorted(models.items(), key=lambda m: -m[1])
     if block_start is not None and now < block_start + 5 * 3600:
         s.block_active = True
         s.block_tokens = bt
         s.block_end = block_start + 5 * 3600
-    s.burn_per_min = burn / 15.0
-    s.rate_1m, s.out_1m, s.mix_1m = r1, o1, tuple(mix)
+    s.rate_1m, s.out_1m, s.burn_per_min, s.mix_1m = rates(entries[bisect.bisect_left(entries, (now - 900,)):], now)
     return s
 
 
@@ -324,7 +360,7 @@ def fetch_limits(timeout=10):
     for key, val in data.items():
         if not isinstance(val, dict) or val.get("utilization") is None:
             continue
-        resets = _parse_ts(val["resets_at"]) if val.get("resets_at") else None
+        resets = parse_ts(val["resets_at"]) if val.get("resets_at") else None
         try:
             percent = float(val["utilization"])
         except (TypeError, ValueError):
@@ -339,8 +375,9 @@ class LimitsWatcher:
     """Refreshes plan limits in the background every 2 minutes.
     After a failure it retries sooner (30 s, then 1, 2, 4 min...) and keeps showing the last good numbers."""
 
-    def __init__(self, interval=120):
+    def __init__(self, interval=120, fetch=None):
         self.interval = interval
+        self.fetch = fetch or fetch_limits
         self._fails = 0
         self.limits = []
         self.status = "Not checked yet"
@@ -367,7 +404,7 @@ class LimitsWatcher:
         while True:
             wait = self.interval
             if self.enabled:
-                limits, status, retry_after = fetch_limits()
+                limits, status, retry_after = self.fetch()
                 if limits:
                     self.limits = limits
                     self.updated = time.time()
@@ -391,6 +428,7 @@ class UsageWatcher:
         self.interval = interval
         self.store = UsageStore()
         self.stats = Stats()
+        self._computed = 0.0
         self._thread = None
         self._stop = threading.Event()
 
@@ -402,11 +440,18 @@ class UsageWatcher:
     def _run(self):
         while not self._stop.is_set():
             try:
-                self.store.poll()
-                self.stats = compute(self.store.entries, time.time())
+                now = time.time()
+                # Rates fade as time passes, so recompute now and then even if nothing is written.
+                if self.store.poll() or now - self._computed >= 5 or now < self._computed:
+                    self._computed = now
+                    self.stats = compute(self.store.entries, now)
             except Exception:
                 pass
             self._stop.wait(self.interval)
+
+    def take_finished(self):
+        out, self.store.finished = self.store.finished, []
+        return out
 
     def stop(self):
         self._stop.set()

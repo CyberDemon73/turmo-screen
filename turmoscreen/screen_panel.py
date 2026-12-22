@@ -6,7 +6,8 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QGroupBox, QHB
                                QVBoxLayout, QWidget)
 
 from . import autostart
-from .engine import CYCLE_MIN_SECONDS, PICTURE_DEFAULTS, cycle, night, picture
+from .device import TRANSITIONS
+from .engine import CYCLE_MIN_SECONDS, PICTURE_DEFAULTS, alerts, cycle, night, picture, spotlight
 from .settings import config_dir
 
 
@@ -35,11 +36,13 @@ class ScreenPanel(QWidget):
         self.engine = engine
         self.settings = settings
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(4, 4, 4, 4)
-        outer.addWidget(QLabel("<b style='font-size:15px'>Screen</b>"))
+        outer.setContentsMargins(4, 4, 12, 4)
+        title = QLabel("Screen")
+        title.setObjectName("title")
+        outer.addWidget(title)
         hint = QLabel("Deeper control of the display. Brightness, orientation and power are in the top bar.")
         hint.setWordWrap(True)
-        hint.setStyleSheet("color: palette(placeholder-text);")
+        hint.setObjectName("hint")
         outer.addWidget(hint)
 
         cols = QHBoxLayout()
@@ -51,6 +54,7 @@ class ScreenPanel(QWidget):
         left.addWidget(self._updates_box())
         left.addWidget(self._rotate_box())
         left.addStretch(1)
+        right.addWidget(self._agents_box())
         right.addWidget(self._night_box())
         right.addWidget(self._device_box())
         right.addWidget(self._app_box())
@@ -128,6 +132,13 @@ class ScreenPanel(QWidget):
         skip.toggled.connect(lambda v: self.settings.__setitem__("skip_invisible", v))
         form.addRow("", skip)
 
+        effect = QComboBox()
+        for k, label in TRANSITIONS.items():
+            effect.addItem(label, k)
+        effect.setCurrentIndex(max(0, effect.findData(self.settings["transition"])))
+        effect.currentIndexChanged.connect(lambda: self.settings.__setitem__("transition", effect.currentData()))
+        form.addRow("Changing modes:", effect)
+
         self.pause = QCheckBox("Freeze screen (stop sending updates)")
         self.pause.toggled.connect(self.engine.set_paused)
         form.addRow("", self.pause)
@@ -176,6 +187,37 @@ class ScreenPanel(QWidget):
             modes.item(i).data(Qt.ItemDataRole.UserRole) for i in range(modes.count())
             if modes.item(i).checkState() == Qt.CheckState.Checked]))
         form.addRow("Modes:", modes)
+        return box
+
+    # ------------------------------------------------------------ AI agents
+    def _set_in(self, section, key, value):
+        self.settings.data.setdefault(section, {})[key] = value
+        self.settings.save()
+
+    def _agents_box(self):
+        box = QGroupBox("AI agents")
+        form = QFormLayout(box)
+        a, s = alerts(self.settings), spotlight(self.settings)
+        tell = QCheckBox("Show a banner when Claude or opencode finishes")
+        tell.setChecked(bool(a["enabled"]))
+        tell.toggled.connect(lambda v: self._set_in("alerts", "enabled", v))
+        form.addRow("", tell)
+        least = QSpinBox()
+        least.setRange(0, 3600)
+        least.setSuffix(" s")
+        least.setValue(int(a["min_seconds"]))
+        least.valueChanged.connect(lambda v: self._set_in("alerts", "min_seconds", v))
+        form.addRow("Only if it took over:", least)
+        spot = QCheckBox("Spotlight: switch to the one that is working")
+        spot.setChecked(bool(s["enabled"]))
+        spot.toggled.connect(lambda v: self._set_in("spotlight", "enabled", v))
+        form.addRow("", spot)
+        hold = QSpinBox()
+        hold.setRange(5, 600)
+        hold.setSuffix(" s")
+        hold.setValue(int(s["hold"]))
+        hold.valueChanged.connect(lambda v: self._set_in("spotlight", "hold", v))
+        form.addRow("Go back after quiet for:", hold)
         return box
 
     # ------------------------------------------------------------ night
@@ -237,7 +279,7 @@ class ScreenPanel(QWidget):
     def _on_stats(self, s):
         self.model.setText(s["model"] or "—")
         self.port.setText(s["port"] or "—")
-        self.rate.setText(f"{s['kbps']:.0f} KB/s · {s['fps']:.1f} fps · {s['total_mb']:.1f} MB sent"
+        self.rate.setText(f"{s['kbps']:.0f} KB/s · {s['updates']:.0f} updates/s · {s['frames']:.0f} complete frames/s"
                           if s["port"] else "—")
         parts = []
         if not s["power"]:

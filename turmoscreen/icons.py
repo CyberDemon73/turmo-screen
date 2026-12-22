@@ -175,11 +175,57 @@ def _dot(p):
     p.restore()
 
 
+def _opencode(p):
+    p.drawRoundedRect(QRectF(3, 6, 18, 13), 2.5, 2.5)
+    p.drawLine(_p(12, 6), _p(12, 3))
+    p.drawPolyline(QPolygonF([_p(7, 10), _p(9.6, 12.5), _p(7, 15)]))
+    p.drawLine(_p(12.5, 15), _p(17, 15))
+
+
+def _arena(p):
+    p.drawLine(_p(3, 14), _p(21, 14))
+    p.drawLine(_p(12, 17), _p(12, 4.5))
+    p.drawPolyline(QPolygonF([_p(12, 4.5), _p(18, 7), _p(12, 9.5)]))
+    for x in (3, 21):
+        p.drawLine(_p(x, 11), _p(x, 17))
+
+
+def _world(p):
+    p.drawEllipse(_p(17, 6.5), 2.4, 2.4)
+    p.drawPolyline(QPolygonF([_p(2.5, 19.5), _p(8.5, 10), _p(12.5, 16), _p(15, 13), _p(21.5, 19.5), _p(2.5, 19.5)]))
+
+
+def _reef(p):
+    path = QPainterPath(_p(20.5, 12))
+    path.cubicTo(17, 6.5, 10.5, 6.5, 7.5, 12)
+    path.cubicTo(10.5, 17.5, 17, 17.5, 20.5, 12)
+    p.drawPath(path)
+    p.drawPolyline(QPolygonF([_p(7.5, 12), _p(3.5, 8.5), _p(3.5, 15.5), _p(7.5, 12)]))
+    p.drawPoint(_p(16.5, 11))
+
+
+def _rain(p):
+    for x, a, b in ((5, 3.5, 11), (9.7, 9, 20.5), (14.4, 3.5, 14), (19, 11, 18)):
+        p.drawLine(_p(x, a), _p(x, b))
+
+
+def _gallery(p):
+    for x in (4, 13.5):
+        for y in (4, 13.5):
+            p.drawRoundedRect(QRectF(x, y, 6.5, 6.5), 1.6, 1.6)
+
+
+def _power(p):
+    p.drawArc(QRectF(4.5, 5, 15, 15), 125 * 16, 290 * 16)
+    p.drawLine(_p(12, 3.5), _p(12, 11))
+
+
 DRAW = {
     "tokens": _tokens, "clock": _clock, "tasks": _tasks, "photo": _photo, "gif": _gif, "timer": _timer,
     "stopwatch": _stopwatch, "system": _system, "message": _message, "screen": _screen,
     "refresh": _refresh, "sun": _sun, "calendar": _calendar, "focus": _focus, "progress": _progress, "life": _life,
-    "orbit": _orbit,
+    "orbit": _orbit, "opencode": _opencode, "arena": _arena, "world": _world, "reef": _reef, "rain": _rain,
+    "gallery": _gallery, "power": _power,
 }
 
 

@@ -6,7 +6,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 from PySide6.QtWidgets import QCheckBox, QComboBox
 
-from ..draw import APPLE_ORANGE, W, capsule, draw_mono
+from ..draw import APPLE_ORANGE, W, capsule, draw_mono, mono_width
 from ..fonts import font
 from .base import Mode, panel
 
@@ -21,17 +21,26 @@ THEMES = {
 
 SS = 2           # supersampling for the analog face
 CX, CY, R = 162, 160, 146
+HAND_STEPS = 30   # positions of the second hand per second
+HANDS_EVERY = 5  # seconds between redraws of the hour and minute hands: they move less than a pixel in that time
+
+
+def polar(cx, cy, deg, length):
+    a = math.radians(deg)
+    return cx + math.sin(a) * length, cy - math.cos(a) * length
 
 
 class ClockMode(Mode):
     id = "clock"
     name = "Clock"
+    group = "Time"
     description = "An analog clock styled like the macOS Clock widget, or a big lock-screen digital clock."
     DEFAULTS = {"style": "analog", "theme": "dark", "h24": True, "seconds": True, "smooth": True}
 
     def __init__(self, settings):
         super().__init__(settings)
         self._cache = {}
+        self._still_key = self._still_img = None
 
     def fps(self):
         c = self.cfg
@@ -68,39 +77,67 @@ class ClockMode(Mode):
             self._cache[key] = Image.new("RGB", self.size, THEMES[theme]["bg"])
         return self._cache[key]
 
-    def _render_analog(self, now):
+    def _still(self, now):
+        """(face in SS resolution with the slow hands, whole picture without the second hand)."""
         c = self.cfg
         t = THEMES[c["theme"]]
-        dt = datetime.fromtimestamp(now)
-        sec = dt.second + (dt.microsecond / 1e6 if c["smooth"] else 0)
-        minute = dt.minute + sec / 60
+        step = now // HANDS_EVERY * HANDS_EVERY
+        key = (c["theme"], c["h24"], c["seconds"], self.size, step)
+        if key == self._still_key:
+            return self._still_img
+        dt = datetime.fromtimestamp(step if c["seconds"] else now)
+        minute = dt.minute + dt.second / 60
         hour = dt.hour % 12 + minute / 60
-
         face = self._face(c["theme"]).copy()
         d = ImageDraw.Draw(face)
-        n = face.width
-        cx = cy = n / 2
+        cx = cy = face.width / 2
         r = R * SS
-
-        def pt(deg, length):
-            a = math.radians(deg)
-            return cx + math.sin(a) * length, cy - math.cos(a) * length
 
         # hour & minute hands: thin stem, then a wide rounded bar
         for deg, length in ((hour * 30, 0.52), (minute * 6, 0.84)):
-            capsule(d, (cx, cy), pt(deg, r * 0.16), r * 0.028, t["hand"])
-            capsule(d, pt(deg, r * 0.16), pt(deg, r * length), r * 0.072, t["hand"])
+            capsule(d, (cx, cy), polar(cx, cy, deg, r * 0.16), r * 0.028, t["hand"])
+            capsule(d, polar(cx, cy, deg, r * 0.16), polar(cx, cy, deg, r * length), r * 0.072, t["hand"])
         d.ellipse((cx - r * 0.05, cy - r * 0.05, cx + r * 0.05, cy + r * 0.05), fill=t["hand"])
-        if c["seconds"]:
-            capsule(d, pt(sec * 6 + 180, r * 0.16), pt(sec * 6, r * 0.90), r * 0.014, APPLE_ORANGE)
-            d.ellipse((cx - r * 0.036, cy - r * 0.036, cx + r * 0.036, cy + r * 0.036), fill=APPLE_ORANGE)
-            d.ellipse((cx - r * 0.014, cy - r * 0.014, cx + r * 0.014, cy + r * 0.014), fill=t["face"])
 
         img = self._bg(c["theme"]).copy()
-        size = n // SS
+        size = face.width // SS
         cx, cy = (160, 164) if self.portrait else (CX, CY)
         img.paste(face.resize((size, size), Image.LANCZOS), (cx - size // 2, cy - size // 2))
+        self._labels(img, dt, t)
+        self._still_key, self._still_img = key, (face, img)
+        return self._still_img
 
+    def _render_analog(self, now):
+        c = self.cfg
+        face, img = self._still(now)
+        img = img.copy()
+        if not c["seconds"]:
+            return img
+        t = THEMES[c["theme"]]
+        # The tip moves 14 px a second. Half-pixel steps look the same as 60 a second and leave the link time to
+        # deliver each one completely.
+        sec = int(now % 60 * HAND_STEPS) / HAND_STEPS if c["smooth"] else int(now % 60)
+        r, mid = R * SS, face.width / 2
+        a, b = polar(mid, mid, sec * 6 + 180, r * 0.16), polar(mid, mid, sec * 6, r * 0.90)
+        # Only the box around the hand is redrawn, with a margin so the smoothing matches the rest of the face.
+        size = face.width // SS
+        box = [max(0, int(min(a[0], b[0]) / SS) - 8), max(0, int(min(a[1], b[1]) / SS) - 8),
+               min(size, int(max(a[0], b[0]) / SS) + 9), min(size, int(max(a[1], b[1]) / SS) + 9)]
+        part = face.crop([v * SS for v in box])
+        d = ImageDraw.Draw(part)
+        ox, oy = box[0] * SS, box[1] * SS
+        capsule(d, (a[0] - ox, a[1] - oy), (b[0] - ox, b[1] - oy), r * 0.014, APPLE_ORANGE)
+        cx, cy = mid - ox, mid - oy
+        for k, color in ((0.036, APPLE_ORANGE), (0.014, t["face"])):
+            d.ellipse((cx - r * k, cy - r * k, cx + r * k, cy + r * k), fill=color)
+        part = part.resize((box[2] - box[0], box[3] - box[1]), Image.LANCZOS)
+        cx, cy = (160, 164) if self.portrait else (CX, CY)
+        inner = (3, 3, part.width - 3, part.height - 3)
+        img.paste(part.crop(inner), (cx - size // 2 + box[0] + 3, cy - size // 2 + box[1] + 3))
+        return img
+
+    def _labels(self, img, dt, t):
+        c = self.cfg
         dd = ImageDraw.Draw(img)
         if c["h24"]:
             hm = dt.strftime("%H:%M")
@@ -113,16 +150,18 @@ class ClockMode(Mode):
                       t["text"], anchor="ms")
             dd.text((160, 448), f"{dt.day} {dt.strftime('%B')} {dt.year}", font=font(19), fill=t["muted"],
                     anchor="ms")
-            return img
+            return
         x = 330
         dd.text((x, 104), dt.strftime("%A").upper(), font=font(17, "semibold"), fill=APPLE_ORANGE, anchor="ls")
-        draw_mono(dd, (x - 2, 164), hm, font(50, "bold"), t["text"], anchor="ls")
+        size = 50
+        while size > 30 and mono_width(font(size, "bold"), hm)[0] > self.size[0] - x - 10:
+            size -= 2  # system fonts differ in width
+        draw_mono(dd, (x - 2, 164), hm, font(size, "bold"), t["text"], anchor="ls")
         if not c["h24"]:
             dd.text((x, 190), dt.strftime("%p"), font=font(17, "semibold"), fill=t["muted"], anchor="ls")
         dd.text((x, 216 if not c["h24"] else 196), f"{dt.day} {dt.strftime('%B')}", font=font(19),
                 fill=t["muted"], anchor="ls")
         dd.text((x, 240 if not c["h24"] else 220), str(dt.year), font=font(19), fill=t["muted"], anchor="ls")
-        return img
 
     # ------------------------------------------------------------ digital
     def _gradient(self, theme):

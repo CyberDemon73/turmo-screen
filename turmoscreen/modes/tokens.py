@@ -41,6 +41,8 @@ def reset_text(ts, now):
 class TokensMode(Mode):
     id = "tokens"
     name = "Claude Tokens"
+    group = "AI"
+    tracks_agent = shows_agents = True
     description = ("Claude Code usage: live tokens from your local transcripts, plus your plan's 5-hour and "
                    "weekly limits (from your Claude Code login, like its /usage screen).")
     DEFAULTS = {"view": "dashboard", "rotate_seconds": 15, "limits": True}
@@ -61,6 +63,17 @@ class TokensMode(Mode):
         self.limits.enabled = bool(self.cfg["limits"])
         self.limits.start()
 
+    def watch(self):
+        self.watcher.start()
+
+    def busy(self, now):
+        return self.watcher.stats.active(now)
+
+    def take_finished(self):
+        return [(sec, "Claude is done", " · ".join(filter(None, (
+                 folder, fmt_span(sec), f"{fmt_tokens(tokens)} tokens"))), ORANGE)
+                for sec, folder, tokens in self.watcher.take_finished()]
+
     def _view(self, now):
         v = self.cfg["view"]
         if v == "rotate":
@@ -69,13 +82,9 @@ class TokensMode(Mode):
         return v if v in VIEWS else "dashboard"
 
     def fps(self):
-        active = self.watcher.stats.active(time.time())
-        view = self._view(time.time())
-        if view == "dashboard":
-            return 60.0 if active else 30.0
-        if view == "eat":
-            return 30.0 if (active or self._pellets) else 8.0
-        return 12.0 if active else 8.0
+        if self._view(time.time()) in ("dashboard", "eat"):
+            return 60.0
+        return 20.0  # the character moves in steps, like the pixel art it is
 
     def _signature(self, s, now):
         return (s.loaded, s.today, s.t_msgs, s.block_tokens, int(s.burn_per_min), s.model, tuple(s.days),

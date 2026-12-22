@@ -34,6 +34,7 @@ def span(start, end, now):
 class ProgressMode(Mode):
     id = "progress"
     name = "Progress"
+    group = "Time"
     description = ("How much of the day, week, month and year is already gone, and how far you are "
                    "towards a goal date of your own.")
     DEFAULTS = {"day_start": 0, "day_end": 24, "goal_on": False, "goal_name": "My goal", "goal_start": "",

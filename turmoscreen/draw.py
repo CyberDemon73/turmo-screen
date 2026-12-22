@@ -242,6 +242,70 @@ def draw_clawd(d, x, y, unit, t, working, bg, color=CLAWD_COLOR):
         d.rectangle((x + c * u, y + v, x + (c + 1) * u - 1, y + 2 * v - 1), fill=bg)
 
 
+# ---------------------------------------------------------------- opencode's robot
+MINT = (104, 216, 176)
+BOT_BODY, BOT_EDGE, BOT_SCREEN = (72, 80, 96), (104, 112, 128), (16, 28, 28)
+
+
+def draw_bot(d, x, y, unit, t, working, color=MINT):
+    """A little terminal on legs, the same size as draw_clawd (17*unit wide, 10*unit tall). Idle: two eyes that
+    blink. Working: types on its screen, its antenna flashes and it taps its feet. Only small parts move."""
+    u = unit
+    lit = working and int(t * 3) % 2 == 0
+    d.rectangle((x + 8 * u, y + u * 0.6, x + 9 * u - 1, y + 2 * u), fill=BOT_EDGE)
+    d.ellipse((x + 7.6 * u, y - u * 0.4, x + 9.4 * u, y + u * 1.4), fill=color if lit or not working else BOT_EDGE)
+    step = int(t * 4) % 2 if working else 0
+    for i, c in enumerate((4, 11)):
+        lift = u * 0.6 if working and step == i else 0
+        d.rectangle((x + c * u, y + 8 * u, x + (c + 2) * u - 1, y + 10 * u - 1 - lift), fill=BOT_EDGE)
+    d.rounded_rectangle((x + 1.5 * u, y + 1.8 * u, x + 15.5 * u, y + 8.4 * u), radius=1.2 * u, fill=BOT_BODY)
+    d.rounded_rectangle((x + 2.5 * u, y + 2.8 * u, x + 14.5 * u, y + 7.4 * u), radius=0.7 * u, fill=BOT_SCREEN)
+    if working:  # a prompt, and a line being typed
+        w = max(1, int(u * 0.5))
+        d.line([(x + 3.6 * u, y + 3.8 * u), (x + 4.8 * u, y + 5.0 * u), (x + 3.6 * u, y + 6.2 * u)], fill=color,
+               width=w, joint="curve")
+        n = int(t * 5) % 8
+        for i in range(min(n, 6)):
+            d.rectangle((x + (6 + i * 1.2) * u, y + 5.7 * u, x + (6.8 + i * 1.2) * u, y + 6.3 * u), fill=color)
+    elif t % 4.3 > 0.14:
+        for c in (5.4, 10.4):
+            d.rounded_rectangle((x + c * u, y + 3.9 * u, x + (c + 1.2) * u, y + 6.3 * u), radius=0.5 * u, fill=color)
+
+
+def pretty_model(name):
+    """Shorter model names for a small screen."""
+    name = name.split("/")[-1]
+    for cut in ("claude-", "-latest"):
+        name = name.replace(cut, "")
+    parts = name.split("-")
+    if parts and len(parts[-1]) == 8 and parts[-1].isdigit():  # a release date
+        parts.pop()
+    return "-".join(parts)
+
+
+def fmt_money(v):
+    return f"${v:,.0f}" if v >= 100 else f"${v:.2f}"
+
+
+def draw_banner(img, title, text, color, left):
+    """A notice across the top of `img`; `left` (1 to 0) is the time it still has, shown as a thin line.
+    Only that line changes from frame to frame, so whatever runs underneath stays fluid."""
+    from .fonts import font
+    img = img.copy()
+    d = ImageDraw.Draw(img)
+    w = img.width
+    h = 62 if text else 42
+    d.rounded_rectangle((8, 8, w - 8, 8 + h), radius=14, fill=(40, 40, 40), outline=color, width=2)
+    d.ellipse((22, 20, 34, 32), fill=color)
+    f = font(18, "semibold")
+    d.text((44, 33), ellipsize(title, f, w - 72), font=f, fill=TEXT, anchor="ls")
+    if text:
+        f = font(14)
+        d.text((44, 54), ellipsize(text, f, w - 72), font=f, fill=MUTED, anchor="ls")
+    d.rectangle((24, 8 + h - 5, 24 + (w - 48) * max(0.0, min(1.0, left)), 8 + h - 4), fill=color)
+    return img
+
+
 def message_image(title, subtitle="", bg=BG, size=(W, H)):
     from .fonts import font
     img, d = canvas(bg, size)

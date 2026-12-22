@@ -27,6 +27,7 @@ HISTORY_DAYS = 60
 class FocusMode(Mode):
     id = "focus"
     name = "Focus"
+    group = "Time"
     description = ("Pomodoro timer: focus sessions with short breaks, and a long break after a few rounds. "
                    "Counts the sessions you finish each day.")
     DEFAULTS = {"work": 25, "short": 5, "long": 15, "rounds": 4, "auto": True, "beep": True, "task": "",
@@ -124,7 +125,7 @@ class FocusMode(Mode):
 
     # ------------------------------------------------------------ render
     def fps(self):
-        return 4.0 if self.running else 2.0
+        return 60.0 if self.running else 2.0
 
     def _column(self, d, x, y, title, big, small):
         d.text((x, y), title, font=font(13, "semibold"), fill=MUTED, anchor="ms")

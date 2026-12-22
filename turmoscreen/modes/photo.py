@@ -6,6 +6,7 @@ from PIL import Image, ImageEnhance, ImageFilter, ImageOps
 from PySide6.QtWidgets import QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QListWidget, QPushButton, QSpinBox
 
 from ..draw import W, H, message_image
+from ..device import TRANSITIONS
 from .base import Mode, fill_path_list, panel, selected_paths
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".apng", ".bmp", ".gif", ".webp", ".tif", ".tiff"}
@@ -27,15 +28,22 @@ def prepare(path, fit, size=(W, H)):
 class PhotoMode(Mode):
     id = "photo"
     name = "Photo"
+    group = "Media"
     description = ("Show a photo, or several as a slideshow. You can also drag images "
                    "onto the preview to show them right away.")
-    DEFAULTS = {"paths": [], "interval": 10, "fit": "fill", "shuffle": False}
+    DEFAULTS = {"paths": [], "interval": 10, "fit": "fill", "shuffle": False, "transition": "surprise"}
 
     def __init__(self, settings):
         super().__init__(settings)
         self._cache = {}
         self._order = []
         self._list_widget = None
+        self._shown = None
+        self._wish = None
+
+    def take_transition(self):
+        wish, self._wish = self._wish, None
+        return wish
 
     def fps(self):
         return 1.0
@@ -73,6 +81,8 @@ class PhotoMode(Mode):
                 self._cache[key] = prepare(path, self.cfg["fit"], self.size)
             except Exception as e:
                 return message_image("Can't open photo", f"{Path(path).name}: {e}"[:80], size=self.size)
+        if key != self._shown:
+            self._wish, self._shown = self.cfg["transition"], key
         return self._cache[key]
 
     def _refresh_list(self):
@@ -139,4 +149,11 @@ class PhotoMode(Mode):
         shuffle.setChecked(bool(self.cfg["shuffle"]))
         shuffle.toggled.connect(lambda v: (self.set("shuffle", v), self._order.clear()))
         form.addRow("", shuffle)
+
+        effect = QComboBox()
+        for k, label in TRANSITIONS.items():
+            effect.addItem(label, k)
+        effect.setCurrentIndex(max(0, effect.findData(self.cfg["transition"])))
+        effect.currentIndexChanged.connect(lambda: self.set("transition", effect.currentData()))
+        form.addRow("Transition:", effect)
         return w

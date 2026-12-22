@@ -26,6 +26,7 @@ SS = 2  # supersampling for smooth circles
 class TasksMode(Mode):
     id = "tasks"
     name = "Tasks"
+    group = "Tools"
     description = "A to-do list in the style of Apple Reminders. Add tasks below and tick them off when done."
     DEFAULTS = {"title": "Today", "tasks": [], "accent": "blue", "theme": "dark", "show_done": True}
 

@@ -16,19 +16,26 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 OUT = ROOT / "docs" / "images"
 TMP = Path(tempfile.mkdtemp(prefix="turmo-screen-docs-"))
+# An empty home: nothing real can end up in the pictures
+os.environ.update(HOME=str(TMP), USERPROFILE=str(TMP), APPDATA=str(TMP), XDG_CONFIG_HOME=str(TMP / "config"),
+                  XDG_DATA_HOME=str(TMP / "data"), CLAUDE_CONFIG_DIR=str(TMP / "claude"))
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PIL import Image, ImageDraw, ImageFilter  # noqa: E402
 from PySide6.QtCore import Qt, QTimer  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 app = QApplication(sys.argv)
-app.setStyle("Fusion")
 
+from turmoscreen import theme  # noqa: E402
 from turmoscreen.draw import app_icon_image  # noqa: E402
 from turmoscreen.fonts import font  # noqa: E402
 from turmoscreen.modes import create_modes  # noqa: E402
 from turmoscreen.settings import Settings  # noqa: E402
+from turmoscreen.opencode import OpenCodeStats  # noqa: E402
 from turmoscreen.usage import Stats  # noqa: E402
+
+theme.apply(app)
 
 BASE = datetime(2026, 11, 22, 10, 9, 32).timestamp()  # a nice time for clock hands
 
@@ -37,10 +44,14 @@ BASE = datetime(2026, 11, 22, 10, 9, 32).timestamp()  # a nice time for clock ha
 class FakeWatcher:
     def __init__(self, stats):
         self.stats = stats
-        self.store = type("S", (), {"roots": [Path("~/.claude/projects")], "entries": [0] * 17311})()
+        self.store = type("S", (), {"roots": [Path("~/.claude/projects")], "entries": [0] * 17311,
+                                    "path": Path("~/.local/share/opencode/opencode.db")})()
 
     def start(self):
         pass
+
+    def take_finished(self):
+        return []
 
 
 def demo_stats(active=True):
@@ -49,7 +60,21 @@ def demo_stats(active=True):
                  burn_per_min=1_150_000, last_context=96_000, model="claude-opus-5-5",
                  last_time=BASE if active else BASE - 7 * 60,
                  days=[210e6, 168e6, 32e6, 41e6, 12e6, 9e6, 424e6],
-                 day_names=["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"], loaded=True)
+                 day_names=["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"], loaded=True, rate_1m=1_240_000,
+                 mix_1m=(3e3, 9e3, 2e5, 9e6), models=[("claude-opus-5-5", 330_000_000), ("claude-haiku-4-5", 90_000_000)])
+
+
+def demo_opencode():
+    return OpenCodeStats(loaded=True, t_in=9_800_000, t_out=1_450_000, t_reason=820_000, t_cr=236_000_000, t_cw=2_100_000,
+                         t_msgs=812, prompts=96, sessions=4, failed=2, value=41.7, priced=True,
+                         models=[("glm-5.2", 148_000_000, 22.4), ("deepseek-v4.1-flash", 71_000_000, 12.1),
+                                 ("kimi-k3", 31_170_000, 7.2)],
+                         tools=[("shell", 412), ("edit", 188), ("read", 167), ("grep", 74), ("webfetch", 21)],
+                         hours=[0, 0, 0, 0, 0, 0, 0, 12e6, 88e6, 104e6, 46e6] + [0] * 13,
+                         days=[120e6, 96e6, 188e6, 54e6, 210e6, 160e6, 250e6],
+                         day_names=["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"], rate_1m=860_000, out_1m=5200,
+                         mix_1m=(3e5, 4e4, 1e5, 8e6), speed=94, first_token=1.8, context=88_000, model="glm-5.2",
+                         last_time=BASE, working=True, working_since=BASE - 260, project="turmo-screen")
 
 
 def demo_photo():
@@ -88,6 +113,9 @@ def setup_modes():
     st.data["autoconnect"] = False
     modes = create_modes(st)
     modes["tokens"].watcher = FakeWatcher(demo_stats())
+    modes["opencode"].watcher = FakeWatcher(demo_opencode())
+    modes["rain"].cfg["words"] = "TURMO SCREEN"
+    modes["world"].cfg.update(weather="clear", season="autumn")
     tasks = ["Reply to client emails", "Ship Turmo Screen v1.0", "Buy groceries", "Call mom", "Gym at 7pm",
              "Review pull request #42", "Book dentist appointment"]
     modes["tasks"].cfg["tasks"] = [{"id": i, "text": t, "done": i in (1, 3)} for i, t in enumerate(tasks)]
@@ -122,8 +150,14 @@ def bezel(img, pad=16, radius=28, shadow=26):
 def render(mode, size, now=BASE):
     mode.size = size
     if mode.id in ("photo", "gif"):  # these load in the background
-        mode.render(now)
-        time.sleep(1.0)
+        for _ in range(100):
+            mode.render(now)
+            time.sleep(0.1)
+            if mode.id == "photo" or mode.info().endswith(("fps", ")")):
+                break
+    elif mode.id in ("rain", "reef", "opencode"):  # these build up over time
+        for i in range(600, 0, -1):
+            mode.render(now - i / 60)
     return mode.render(now).convert("RGB")
 
 
@@ -156,11 +190,12 @@ def main():
     bezel(render(clock, (480, 320))).save(OUT / "modes" / "clock_light.png")
     clock.cfg["theme"] = "dark"
 
-    order = ["tokens", "clock", "tasks", "clock_digital", "timer", "system", "photo", "stopwatch", "message"]
+    order = ["opencode", "arena", "tokens", "world", "reef", "rain", "clock", "focus", "calendar", "clock_digital",
+             "timer", "progress", "orbit", "photo", "tasks"]
     grid([bezel(landscape[k]) for k in order], 3).save(OUT / "modes-landscape.png")
 
     portrait = []
-    for mid in ("tokens", "clock", "tasks", "timer"):
+    for mid in ("tokens", "opencode", "world", "reef"):
         portrait.append(bezel(render(modes[mid], (320, 480))))
     clock.cfg["style"] = "digital"
     portrait.append(bezel(render(clock, (320, 480))))
@@ -177,7 +212,7 @@ def main():
     frames[0].save(OUT / "tokens-live.gif", save_all=True, append_images=frames[1:], duration=42, loop=0,
                    optimize=True)
 
-    hero(landscape["tokens"], render(clock, (320, 480)))
+    hero(landscape["arena"], render(modes["world"], (320, 480)))
     window_shots(st, modes)
     print("Images written to", OUT)
 
@@ -194,9 +229,12 @@ def hero(screen_l, screen_p):
     bg.alpha_composite(glow.filter(ImageFilter.GaussianBlur(90)))
     bg.alpha_composite(app_icon_image(120), (80, 150))
     d = ImageDraw.Draw(bg)
-    d.text((80, 340), "Turmo Screen", font=font(76, "bold"), fill=(255, 255, 255, 255), anchor="ls")
-    for i, line in enumerate(("Turn a 3.5″ USB smart screen into a live", "Claude Code dashboard, clock, to-do list,",
-                              "photo frame and more.")):
+    size = 76
+    while d.textlength("Turmo Screen", font=font(size, "bold")) > 530:
+        size -= 2
+    d.text((80, 340), "Turmo Screen", font=font(size, "bold"), fill=(255, 255, 255, 255), anchor="ls")
+    for i, line in enumerate(("Turn a 3.5″ USB smart screen into a live", "dashboard for your AI agents, a tiny living",
+                              "world, a clock, a GIF player and more.")):
         d.text((82, 392 + i * 36), line, font=font(26), fill=(200, 196, 210, 255), anchor="ls")
     d.text((82, 520), "Windows  ·  macOS  ·  Linux", font=font(20, "semibold"), fill=(255, 150, 100, 255),
            anchor="ls")
@@ -209,8 +247,13 @@ def hero(screen_l, screen_p):
 
 def window_shots(st, modes):
     from turmoscreen.engine import Engine
-    from turmoscreen.gui import MainWindow, SCREEN_PAGE
+    from turmoscreen.gui import GALLERY_PAGE, SCREEN_PAGE, MainWindow
 
+    now = time.time()  # the window runs on the real clock
+    modes["tokens"].watcher.stats.last_time = now + 60
+    modes["tokens"].watcher.stats.block_end = now + 3 * 3600 + 12 * 60
+    modes["opencode"].watcher.stats.last_time = now
+    modes["opencode"].watcher.stats.working_since = now - 260
     engine = Engine(modes, st)
     win = MainWindow(engine, modes, st)
     win.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
@@ -219,12 +262,16 @@ def window_shots(st, modes):
     engine.start()
     win._on_status("connected", "Connected · COM6")
     win.set_connected_ui(True)
-    shots = [("clock", "app-clock.png"), ("tasks", "app-tasks.png"), (SCREEN_PAGE, "app-screen-settings.png")]
+    shots = [("arena", "app-main.png"), (GALLERY_PAGE, "app-gallery.png"), (SCREEN_PAGE, "app-screen-settings.png")]
+
+    for i in range(60):
+        win.graph.add({"updates": 57 + 4 * math.sin(i * 1.7), "port": "", "frames": 0, "kbps": 0, "load": 0})
+    engine.statsChanged.disconnect(win._on_stats)
 
     def step(i=0):
         if i > 0:
             win._on_status("connected", "Connected · COM6")
-            win.fps_label.setText("58.1 fps")
+            win.fps_label.setText("60 updates/s")
             win.grab().save(str(OUT / shots[i - 1][1]))
         if i == len(shots):
             engine.stop()
@@ -232,11 +279,8 @@ def window_shots(st, modes):
             app.quit()
             return
         target = shots[i][0]
-        if target == SCREEN_PAGE:
-            win.sidebar.setCurrentRow(win.sidebar.count() - 1)
-        else:
-            win.select_mode(target)
-        QTimer.singleShot(1500, lambda: step(i + 1))
+        win._go(target)
+        QTimer.singleShot(7000 if target == GALLERY_PAGE else 1500, lambda: step(i + 1))
 
     QTimer.singleShot(800, step)
     app.exec()

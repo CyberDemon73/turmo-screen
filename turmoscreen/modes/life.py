@@ -33,6 +33,7 @@ HISTORY = 12        # recent states remembered to spot a board that stopped chan
 class LifeMode(Mode):
     id = "life"
     name = "Life"
+    group = "Ambient"
     description = ("Conway's Game of Life: cells are born, survive and die by three simple rules. "
                    "Starts over by itself when the board settles. The screen can only repaint about a "
                    "thousand cells a second, so a busy board runs slower than the speed you set.")

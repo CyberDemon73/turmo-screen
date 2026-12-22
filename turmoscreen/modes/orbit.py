@@ -29,6 +29,7 @@ PLANETS = (
 class OrbitMode(Mode):
     id = "orbit"
     name = "Orbit"
+    group = "Ambient"
     description = ("A small solar system in motion. Built for this screen's limits: only the planets change "
                    "from frame to frame, so it runs at a fluid 60 fps.")
     DEFAULTS = {"speed": 1.0, "rings": True, "planets": len(PLANETS)}

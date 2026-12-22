@@ -1,23 +1,22 @@
-"""Main window, live preview and tray icon."""
+"""Main window and tray icon."""
 import sys
-from pathlib import Path
 
-from PySide6.QtCore import QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPainterPath, QPixmap
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QListWidget,
-                               QListWidgetItem, QMainWindow, QMenu, QPushButton, QScrollArea, QSizePolicy,
-                               QSlider, QSplitter, QStackedWidget, QSystemTrayIcon, QToolButton, QVBoxLayout,
-                               QWidget)
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer
+from PySide6.QtGui import QAction, QIcon, QKeySequence, QPixmap, QShortcut
+from PySide6.QtWidgets import (QApplication, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget,
+                               QListWidgetItem, QMainWindow, QMenu, QPushButton, QScrollArea, QSlider, QSplitter,
+                               QStackedWidget, QSystemTrayIcon, QToolButton, QVBoxLayout, QWidget)
 
 from . import APP_NAME
-from .device import ORIENTATIONS, find_ports
+from .device import ORIENTATIONS, TRANSITIONS, find_ports
 from .draw import app_icon_image
 from .icons import icon
+from .modes import GROUPS
 from .modes.gif import is_animated
-from .modes.photo import IMAGE_EXTS
 from .screen_panel import ScreenPanel
+from .widgets import STATUS_COLORS, CommandPalette, Gallery, LinkGraph, PreviewWidget
 
-SCREEN_PAGE = "__screen__"
+SCREEN_PAGE, GALLERY_PAGE = "__screen__", "__gallery__"
 TRAY_RETRY_MS, TRAY_RETRIES = 1000, 30  # at login the tray can take a while to appear
 
 
@@ -36,87 +35,6 @@ def app_icon():
     return _icon
 
 
-class PreviewWidget(QWidget):
-    """Shows the current frame inside a screen bezel; accepts dropped photos."""
-    filesDropped = Signal(list)
-
-    def __init__(self):
-        super().__init__()
-        self._img = None
-        self.setAcceptDrops(True)
-        self.setMinimumSize(300, 210)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self._drag = False
-
-    def set_image(self, img):
-        self._img = img
-        self.update()
-
-    def sizeHint(self):
-        return QSize(560, 390)
-
-    def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        pad, bezel = 14, 14
-        iw, ih = (self._img.width(), self._img.height()) if self._img is not None else (480, 320)
-        aw, ah = self.width() - 2 * pad - 2 * bezel, self.height() - 2 * pad - 2 * bezel
-        scale = min(aw / iw, ah / ih)
-        w, h = iw * scale, ih * scale
-        x, y = (self.width() - w) / 2, (self.height() - h) / 2
-        outer = QRectF(x - bezel, y - bezel, w + 2 * bezel, h + 2 * bezel)
-        path = QPainterPath()
-        path.addRoundedRect(outer, 18, 18)
-        p.fillPath(path, QColor(16, 16, 16))
-        p.setPen(QColor(60, 60, 60))
-        p.drawPath(path)
-        if self._img is not None:
-            p.drawImage(QRectF(x, y, w, h), self._img)
-        if self._drag:
-            p.fillRect(QRectF(x, y, w, h), QColor(217, 119, 87, 110))
-            p.setPen(QColor(255, 255, 255))
-            f = p.font()
-            f.setPointSize(16)
-            f.setBold(True)
-            p.setFont(f)
-            p.drawText(QRectF(x, y, w, h), Qt.AlignmentFlag.AlignCenter, "Drop to show on screen")
-
-    def _paths(self, event):
-        md = event.mimeData()
-        if not md.hasUrls():
-            return []
-        out = []
-        for u in md.urls():
-            p = Path(u.toLocalFile())
-            if p.is_dir():
-                try:
-                    out += sorted(str(f) for f in p.iterdir() if f.suffix.lower() in IMAGE_EXTS)
-                except OSError:
-                    pass
-            elif p.suffix.lower() in IMAGE_EXTS:
-                out.append(str(p))
-        return out
-
-    def dragEnterEvent(self, event):
-        if self._paths(event):
-            self._drag = True
-            self.update()
-            event.acceptProposedAction()
-
-    def dragLeaveEvent(self, _):
-        self._drag = False
-        self.update()
-
-    def dropEvent(self, event):
-        self._drag = False
-        self.update()
-        paths = self._paths(event)
-        if paths:
-            event.acceptProposedAction()
-            self.filesDropped.emit(paths)
-
-
 class MainWindow(QMainWindow):
     def __init__(self, engine, modes, settings):
         super().__init__()
@@ -126,141 +44,210 @@ class MainWindow(QMainWindow):
         self._quitting = False
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(app_icon())
-        self.resize(1060, 700)
+        self.resize(1160, 780)
 
         root = QWidget()
+        root.setObjectName("root")
         self.setCentralWidget(root)
         lay = QHBoxLayout(root)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
+        lay.addWidget(self._side())
 
-        # ---- sidebar
-        self.sidebar = QListWidget()
-        self.sidebar.setFixedWidth(200)
-        self.sidebar.setIconSize(QSize(20, 20))
-        self.sidebar.setFrameShape(QFrame.Shape.NoFrame)
-        self.sidebar.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.sidebar.setStyleSheet(
-            "QListWidget { padding: 10px 6px; background: rgba(128,128,128,0.10); }"
-            "QListWidget::item { padding: 9px 10px; border-radius: 8px; margin: 1px 0; }"
-            "QListWidget::item:selected { background: #D97757; color: white; }")
-        for m in modes.values():
-            item = QListWidgetItem(icon(m.id), m.name)
-            item.setData(Qt.ItemDataRole.UserRole, m.id)
-            self.sidebar.addItem(item)
-        sep = QListWidgetItem("")
-        sep.setFlags(Qt.ItemFlag.NoItemFlags)
-        sep.setSizeHint(QSize(10, 14))
-        self.sidebar.addItem(sep)
-        item = QListWidgetItem(icon("screen"), "Screen")
-        item.setData(Qt.ItemDataRole.UserRole, SCREEN_PAGE)
-        self.sidebar.addItem(item)
-        lay.addWidget(self.sidebar)
-
-        # ---- main column
         main = QWidget()
+        main.setObjectName("main")
         col = QVBoxLayout(main)
-        col.setContentsMargins(16, 12, 16, 12)
-        col.setSpacing(10)
+        col.setContentsMargins(16, 14, 16, 12)
+        col.setSpacing(8)
         lay.addWidget(main, 1)
-
         col.addWidget(self._device_bar())
 
+        # ---- pages: the gallery, or the preview above the settings of a mode
         split = QSplitter(Qt.Orientation.Vertical)
         split.setChildrenCollapsible(False)
         self.preview = PreviewWidget()
         self.preview.filesDropped.connect(self._photos_dropped)
         split.addWidget(self.preview)
-
         self.stack = QStackedWidget()
         self.panels = {}
         for m in modes.values():
-            w = m.build_settings()
-            self.panels[m.id] = w
-            self.stack.addWidget(w)
-        self.panels[SCREEN_PAGE] = ScreenPanel(engine, settings)
-        self.stack.addWidget(self.panels[SCREEN_PAGE])
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setWidget(self.stack)
-        split.addWidget(scroll)
-        self.split = split
+            self._add_panel(m.id, m.build_settings())
+        self._add_panel(SCREEN_PAGE, ScreenPanel(engine, settings))
+        split.addWidget(self.stack)
         split.setStretchFactor(0, 3)
         split.setStretchFactor(1, 2)
-        col.addWidget(split, 1)
+        self.split = split
+        self.gallery = Gallery(modes)
+        self.gallery.picked.connect(self.select_mode)
+        self.pages = QStackedWidget()
+        self.pages.addWidget(split)
+        self.pages.addWidget(self.gallery)
+        col.addWidget(self.pages, 1)
 
-        self.sidebar.currentRowChanged.connect(self._select_mode)
-        ids = list(modes)
-        self.sidebar.setCurrentRow(ids.index(engine.mode.id) if engine.mode.id in ids else 0)
+        self.sidebar.currentRowChanged.connect(self._select_row)
+        self.sidebar.setCurrentRow(self._rows[engine.mode.id])
 
-        engine.frameReady.connect(self.preview.set_image)
+        engine.frameReady.connect(self._on_frame)
+        engine.thumbReady.connect(self.gallery.set_thumb)
         engine.statusChanged.connect(self._on_status)
-        engine.fpsChanged.connect(lambda f: self.fps_label.setText(f"{f:.1f} fps" if f else ""))
+        engine.statsChanged.connect(self._on_stats)
         engine.modeChanged.connect(self._engine_changed_mode)
 
         for m in modes.values():
             if hasattr(m, "notifier"):  # timers announce when they run out
                 m.notifier.finished.connect(lambda message, m=m: self._timer_done(m, message))
 
+        for keys, slot in (("Ctrl+K", self.open_palette), ("Ctrl+F", self.search.setFocus),
+                           ("Ctrl+G", lambda: self._go(GALLERY_PAGE)),
+                           ("Ctrl+Right", lambda: self._step(1)), ("Ctrl+Left", lambda: self._step(-1))):
+            QShortcut(QKeySequence(keys), self, activated=slot)
         self._setup_tray()
+        self._watching()
+
+    def _add_panel(self, page, widget):
+        scroll = QScrollArea()  # one each, so a short page doesn't scroll as far as the longest one
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(widget)
+        self.panels[page] = scroll
+        self.stack.addWidget(scroll)
+
+    # ------------------------------------------------------------ sidebar
+    def _side(self):
+        side = QWidget()
+        side.setObjectName("side")
+        side.setFixedWidth(216)
+        col = QVBoxLayout(side)
+        col.setContentsMargins(10, 14, 6, 10)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search modes")
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self._filter)
+        self.search.returnPressed.connect(self._pick_first)
+        col.addWidget(self.search)
+        self.sidebar = QListWidget()
+        self.sidebar.setObjectName("modes")
+        self.sidebar.setIconSize(QSize(19, 19))
+        self.sidebar.setFrameShape(QFrame.Shape.NoFrame)
+        self.sidebar.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        col.addWidget(self.sidebar, 1)
+        self._rows = {}
+        self._add_row(GALLERY_PAGE, "Gallery", "gallery")
+        for group in GROUPS:
+            members = [m for m in self.modes.values() if m.group == group]
+            if members:
+                self._add_header(group)
+                for m in members:
+                    self._add_row(m.id, m.name, m.id)
+        self._add_header("Device")
+        self._add_row(SCREEN_PAGE, "Screen", "screen")
+        more = QPushButton("Commands   Ctrl+K")
+        more.clicked.connect(self.open_palette)
+        col.addWidget(more)
+        return side
+
+    def _add_header(self, text):
+        header = QListWidgetItem(text)
+        header.setFlags(Qt.ItemFlag.NoItemFlags)
+        header.setSizeHint(QSize(100, 34))
+        self.sidebar.addItem(header)
+
+    def _add_row(self, page, text, icon_name):
+        item = QListWidgetItem(icon(icon_name), text)
+        item.setSizeHint(QSize(100, 32))
+        item.setData(Qt.ItemDataRole.UserRole, page)
+        self._rows[page] = self.sidebar.count()
+        self.sidebar.addItem(item)
+
+    def _filter(self, text):
+        words = text.lower().split()
+        header, any_visible = None, False
+        for i in range(self.sidebar.count()):
+            item = self.sidebar.item(i)
+            page = item.data(Qt.ItemDataRole.UserRole)
+            if page is None:
+                if header is not None:
+                    header.setHidden(not any_visible)
+                header, any_visible = item, False
+                continue
+            m = self.modes.get(page)
+            about = f"{item.text()} {m.description if m else ''} {m.group if m else ''}".lower()
+            show = all(w in about for w in words)
+            item.setHidden(not show)
+            any_visible = any_visible or show
+        if header is not None:
+            header.setHidden(not any_visible)
+
+    def _pick_first(self):
+        """Enter in the search box: a name that matches wins over a description that does."""
+        text = self.search.text().lower().strip()
+        hits = [p for p, row in self._rows.items() if not self.sidebar.item(row).isHidden()]
+        hits.sort(key=lambda p: text not in self.sidebar.item(self._rows[p]).text().lower())
+        if text and hits:
+            self.search.clear()
+            self._go(hits[0])
 
     # ------------------------------------------------------------ device bar
     def _device_bar(self):
         bar = QFrame()
-        bar.setObjectName("devicebar")
-        bar.setStyleSheet("#devicebar { background: rgba(128,128,128,0.12); border-radius: 10px; }")
+        bar.setObjectName("bar")
         h = QHBoxLayout(bar)
-        h.setContentsMargins(12, 8, 12, 8)
-        h.setSpacing(8)
+        h.setContentsMargins(14, 8, 12, 8)
+        h.setSpacing(10)
 
         self.status_dot = QLabel("●")
         self.status_label = QLabel("Not connected")
-        self.status_label.setMinimumWidth(150)
+        self.status_label.setMinimumWidth(80)
+        self.graph = LinkGraph()
         self.fps_label = QLabel("")
-        self.fps_label.setStyleSheet("color: palette(placeholder-text);")
+        self.fps_label.setObjectName("hint")
+        self.fps_label.setMinimumWidth(92)
         h.addWidget(self.status_dot)
         h.addWidget(self.status_label, 1)
+        h.addWidget(self.graph)
         h.addWidget(self.fps_label)
 
-        self.port_combo = QComboBox()
-        self.port_combo.setMinimumWidth(190)
-        h.addWidget(self.port_combo)
-        refresh = QToolButton()
-        refresh.setIcon(icon("refresh", 16))
-        refresh.setToolTip("Rescan ports")
-        refresh.clicked.connect(self._fill_ports)
-        h.addWidget(refresh)
-
-        self.connect_btn = QPushButton("Connect")
-        self.connect_btn.setCheckable(True)
-        self.connect_btn.toggled.connect(self._toggle_connect)
-        h.addWidget(self.connect_btn)
-
-        h.addSpacing(10)
         sun = QLabel()
         sun.setPixmap(icon("sun", 18).pixmap(18, 18))
-        sun.setToolTip("Brightness")
         h.addWidget(sun)
         self.brightness = QSlider(Qt.Orientation.Horizontal)
         self.brightness.setRange(5, 100)
-        self.brightness.setFixedWidth(110)
+        self.brightness.setFixedWidth(100)
+        self.brightness.setToolTip("Brightness")
         self.brightness.setValue(int(self.settings["brightness"]))
         self.brightness.valueChanged.connect(self._brightness_changed)
         h.addWidget(self.brightness)
 
         self.orient = QComboBox()
+        self.orient.setToolTip("Orientation")
         for k, v in ORIENTATIONS.items():
             self.orient.addItem(v, k)
         self.orient.setCurrentIndex(max(0, self.orient.findData(self.settings["orientation"])))
         self.orient.currentIndexChanged.connect(self._orientation_changed)
         h.addWidget(self.orient)
 
-        self.power = QCheckBox("Screen on")
+        self.power = QToolButton()
+        self.power.setIcon(icon("power", 18))
+        self.power.setCheckable(True)
         self.power.setChecked(True)
+        self.power.setToolTip("Turn the screen on or off")
         self.power.toggled.connect(self.engine.screen_power)
         h.addWidget(self.power)
+
+        self.port_combo = QComboBox()
+        self.port_combo.setMaximumWidth(150)
+        self.port_combo.setToolTip("Port")
+        h.addWidget(self.port_combo)
+        refresh = QToolButton()
+        refresh.setIcon(icon("refresh", 16))
+        refresh.setToolTip("Look for screens again")
+        refresh.clicked.connect(self._fill_ports)
+        h.addWidget(refresh)
+        self.connect_btn = QPushButton("Connect")
+        self.connect_btn.setCheckable(True)
+        self.connect_btn.toggled.connect(self._toggle_connect)
+        h.addWidget(self.connect_btn)
 
         self._fill_ports()
         self._on_status("disconnected", "Not connected")
@@ -297,12 +284,15 @@ class MainWindow(QMainWindow):
         self.connect_btn.blockSignals(False)
 
     def _on_status(self, state, msg):
-        colors = {"connected": "#30D158", "connecting": "#FF9F0A", "error": "#FF453A", "disconnected": "#8E8E93"}
-        self.status_dot.setStyleSheet(f"color: {colors.get(state, '#8E8E93')}; font-size: 16px;")
-        self.status_label.setText(msg)
+        self.status_dot.setStyleSheet(f"color: {STATUS_COLORS.get(state, '#9593A3')}; font-size: 16px;")
+        self.status_label.setText("Connected" if state == "connected" else msg)  # the port is in the tooltip
         self.status_label.setToolTip(msg)
         if hasattr(self, "tray"):
             self.tray.setToolTip(f"{APP_NAME} — {msg}")
+
+    def _on_stats(self, s):
+        self.graph.add(s)
+        self.fps_label.setText(f"{s['updates']:.0f} updates/s" if s["port"] and s["updates"] >= 1 else "")
 
     def _brightness_changed(self, v):
         self.settings["brightness"] = v
@@ -314,37 +304,107 @@ class MainWindow(QMainWindow):
         self.engine.set_orientation(o)
 
     # ------------------------------------------------------------ modes
-    def _select_mode(self, row):
-        if row < 0:
+    def _select_row(self, row):
+        page = self.sidebar.item(row).data(Qt.ItemDataRole.UserRole) if row >= 0 else None
+        if page is None:
             return
-        mode_id = self.sidebar.item(row).data(Qt.ItemDataRole.UserRole)
-        if mode_id not in self.panels:
+        gallery = page == GALLERY_PAGE
+        self.pages.setCurrentIndex(1 if gallery else 0)
+        self._watching()
+        if gallery:
+            self.gallery.set_current(self.engine.mode.id)
             return
-        self.stack.setCurrentWidget(self.panels[mode_id])
+        self.stack.setCurrentWidget(self.panels[page])
         total = sum(self.split.sizes()) or 600
-        if mode_id == SCREEN_PAGE:
+        if page == SCREEN_PAGE:
             self.split.setSizes([int(total * 0.35), int(total * 0.65)])
             return  # settings page; the screen keeps showing the current mode
         self.split.setSizes([int(total * 0.6), int(total * 0.4)])
+        self._show_mode(page)
+
+    def _show_mode(self, mode_id):
         self.settings["mode"] = mode_id
         self.engine.set_mode(mode_id)
 
+    def _go(self, page):
+        if page in self._rows:
+            self.sidebar.setCurrentRow(self._rows[page])
+
     def select_mode(self, mode_id):
-        ids = list(self.modes)
-        if mode_id in ids:
-            self.sidebar.setCurrentRow(ids.index(mode_id))
-            self.settings["mode"] = mode_id
-            self.engine.set_mode(mode_id)  # the row may already be current (after auto-rotate)
+        if mode_id in self.modes:
+            self._go(mode_id)
+            self._show_mode(mode_id)  # the row may already be current (after auto-rotate)
+
+    def _step(self, by):
+        ids = [p for p in self._rows if p in self.modes]
+        self.select_mode(ids[(ids.index(self.settings["mode"]) + by) % len(ids)]
+                         if self.settings["mode"] in ids else ids[0])
 
     def _engine_changed_mode(self, mode_id):
-        """Auto-rotate moved on: follow it in the sidebar, unless the Screen page is open."""
+        """Auto-rotate or the spotlight moved on: follow it, unless the gallery or the Screen page is open."""
         item = self.sidebar.currentItem()
-        if mode_id not in self.modes or (item and item.data(Qt.ItemDataRole.UserRole) == SCREEN_PAGE):
+        page = item.data(Qt.ItemDataRole.UserRole) if item else None
+        if page == GALLERY_PAGE:
+            self.gallery.set_current(mode_id)
+        if mode_id not in self.modes or page in (SCREEN_PAGE, GALLERY_PAGE):
             return
         self.sidebar.blockSignals(True)
-        self.sidebar.setCurrentRow(list(self.modes).index(mode_id))
+        self.sidebar.setCurrentRow(self._rows[mode_id])
         self.sidebar.blockSignals(False)
         self.stack.setCurrentWidget(self.panels[mode_id])
+
+    def _on_frame(self, img):
+        if self.pages.currentIndex() == 0:
+            self.preview.set_image(img)
+        else:
+            self._thumb_skip = (getattr(self, "_thumb_skip", 0) + 1) % 4
+            if not self._thumb_skip:
+                self.gallery.set_thumb(self.engine.mode.id, img)
+
+    def _watching(self):
+        """Tell the engine what somebody can see: a hidden window needs no preview and no thumbnails."""
+        seen = self.isVisible() and not self.isMinimized()
+        self.engine.preview = seen
+        self.engine.set_gallery(seen and self.pages.currentIndex() == 1)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._watching()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self._watching()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange:
+            self._watching()
+
+    # ------------------------------------------------------------ commands
+    def _commands(self):
+        out = [(icon(m.id), m.name, f"{m.group} mode {m.description}", lambda i=m.id: self.select_mode(i))
+               for m in self.modes.values()]
+        screen = icon("screen")
+        out += [
+            (icon("gallery"), "Gallery", "all modes overview", lambda: self._go(GALLERY_PAGE)),
+            (screen, "Screen settings", "picture night rotate options", lambda: self._go(SCREEN_PAGE)),
+            (icon("power"), "Turn the screen " + ("off" if self.power.isChecked() else "on"), "power",
+             self.power.toggle),
+            (icon("refresh"), "Redraw the whole picture", "refresh glitch", self.engine.redraw),
+            (screen, "Disconnect" if self.connect_btn.isChecked() else "Connect", "port usb", self.connect_btn.toggle),
+            (icon("message"), "Test the finish banner", "alert notification",
+             lambda: self.engine.banner("Hello from Turmo Screen", "This is what a finished run looks like")),
+        ]
+        out += [(icon("sun"), f"Brightness {v}%", "dim bright light", lambda v=v: self.brightness.setValue(v))
+                for v in (10, 25, 50, 75, 100)]
+        out += [(screen, f"Orientation: {name}", "rotate turn", lambda k=k: self.orient.setCurrentIndex(
+            self.orient.findData(k))) for k, name in ORIENTATIONS.items()]
+        out += [(screen, f"Transition: {name}", "effect animation", lambda k=k: self.settings.__setitem__(
+            "transition", k)) for k, name in TRANSITIONS.items()]
+        return out
+
+    def open_palette(self):
+        CommandPalette(self, self._commands()).exec()
 
     def _photos_dropped(self, paths):
         animated = [p for p in paths if is_animated(p)]

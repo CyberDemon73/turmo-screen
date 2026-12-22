@@ -1,5 +1,6 @@
 """System monitor: CPU, memory, network and disk with sparklines."""
 import os
+import time
 from collections import deque
 
 from PIL import Image, ImageDraw
@@ -17,6 +18,8 @@ BG = (16, 16, 16)
 TILE = (32, 32, 32)
 FG = (245, 245, 247)
 MUTED = (152, 152, 157)
+TRACK = (56, 56, 56)
+EASE_SECONDS = 0.7
 COLORS = {"cpu": (255, 159, 10), "mem": (100, 160, 255), "net": (48, 209, 88), "disk": (191, 90, 242)}
 
 
@@ -30,6 +33,7 @@ def _bytes(n):
 class SystemMode(Mode):
     id = "system"
     name = "System"
+    group = "Tools"
     description = "CPU, memory, network and disk usage of this computer."
 
     def __init__(self, settings):
@@ -39,9 +43,10 @@ class SystemMode(Mode):
         self._net = None
         self._vals = {}
         self._frame = None
+        self._level, self._from = {}, {}
 
     def fps(self):
-        return 2.0
+        return 60.0 if time.time() - self._last_sample < EASE_SECONDS else 10.0
 
     def _sample(self, now):
         cpu = psutil.cpu_percent(None)
@@ -64,6 +69,7 @@ class SystemMode(Mode):
         self.hist["net"].append(down)
         self.hist["disk"].append(disk.percent)
         self._vals = dict(cpu=cpu, mem=mem, down=down, up=up, disk=disk)
+        self._from = dict(self._level) or {"cpu": cpu, "mem": mem.percent, "disk": disk.percent}
 
     def render(self, now):
         if psutil is None:
@@ -73,7 +79,25 @@ class SystemMode(Mode):
                 self._sample(now)
                 self._last_sample = now
             self._frame = self._draw(now)
-        return self._frame
+        return self._gauges(self._frame.copy(), now)
+
+    def _gauges(self, img, now):
+        """Thin level bars that glide from one sample to the next, at 60 fps."""
+        d = ImageDraw.Draw(img)
+        t = max(0.0, min(1.0, (now - self._last_sample) / EASE_SECONDS))
+        t = 1 - (1 - t) ** 3
+        v = self._vals
+        goal = {"cpu": v["cpu"], "mem": v["mem"].percent, "disk": v["disk"].percent}
+        w, h = self.size
+        tw, th = (w - 24) // 2, (h - 24) // 2
+        for key, x, y in (("cpu", 8, 8), ("mem", 16 + tw, 8), ("disk", 16 + tw, 16 + th)):
+            a = self._from.get(key, goal[key])
+            self._level[key] = a + (goal[key] - a) * t
+            x0, y0, bw = x + 12, y + th - 11, tw - 24
+            d.rounded_rectangle((x0, y0, x0 + bw, y0 + 4), radius=2, fill=TRACK)
+            d.rounded_rectangle((x0, y0, x0 + max(4, bw * min(100, self._level[key]) / 100), y0 + 4), radius=2,
+                                fill=COLORS[key])
+        return img
 
     def _tile(self, d, x, y, w, h, key, label, value, sub, scale_max=None):
         d.rounded_rectangle((x, y, x + w, y + h), radius=14, fill=TILE)
@@ -90,7 +114,7 @@ class SystemMode(Mode):
         # sparkline
         vals = list(self.hist[key])
         top = scale_max or max(1.0, max(vals))
-        gx, gw, gh = x + 10, w - 20, y + h - 10 - gy
+        gx, gw, gh = x + 10, w - 20, y + h - 18 - gy
         pts = [(gx + gw * i / (len(vals) - 1), gy + gh - gh * min(v, top) / top) for i, v in enumerate(vals)]
         d.polygon(pts + [(gx + gw, gy + gh), (gx, gy + gh)], fill=blend(TILE, col, 0.25))
         d.line(pts, fill=col, width=2)

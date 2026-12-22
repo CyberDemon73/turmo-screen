@@ -4,12 +4,13 @@ import threading
 import time
 from datetime import datetime
 
+import numpy as np
 from PIL import Image, ImageDraw
 from PySide6.QtCore import QTimer, Signal, QObject
 from PySide6.QtWidgets import (QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QPushButton,
                                QSpinBox, QCheckBox)
 
-from ..draw import APPLE_ORANGE, draw_mono, fmt_clock
+from ..draw import APPLE_ORANGE, draw_mono, fmt_clock, mono_width
 from ..fonts import font
 from .base import Mode, panel
 
@@ -22,27 +23,40 @@ GREEN = (48, 209, 88)
 
 RING_R = 128      # mid radius of the ring
 RING_W = 14
-SS = 2
+
+
+_ring = {}
+
+
+def _ring_map():
+    """The ring's pixels, worked out once: (size, their indexes, how much of each is ring, angle 0..1, x, y)."""
+    if not _ring:
+        size = RING_R * 2 + RING_W + 6
+        yy, xx = np.mgrid[0:size, 0:size].astype(np.float32) - (size - 1) / 2
+        cover = np.clip(RING_W / 2 + 0.5 - np.abs(np.hypot(xx, yy) - RING_R), 0, 1).ravel()
+        at = np.flatnonzero(cover)
+        x, y = xx.ravel()[at], yy.ravel()[at]
+        _ring["map"] = size, at, cover[at], (np.arctan2(x, -y) / (2 * np.pi)) % 1.0, x, y
+    return _ring["map"]
 
 
 def progress_ring(frac, color, bg):
-    """Progress ring (clockwise from 12 o'clock) as a supersampled image."""
-    size = (RING_R * 2 + RING_W + 6)
-    n = size * SS
-    im = Image.new("RGB", (n, n), bg)
-    d = ImageDraw.Draw(im)
-    c = n / 2
-    rm, w = RING_R * SS, RING_W * SS
-    box = (c - rm - w / 2, c - rm - w / 2, c + rm + w / 2, c + rm + w / 2)
-    d.ellipse(box, outline=TRACK, width=w)
-    if frac > 0.0005:
-        end = -90 + 360 * frac
-        d.arc(box, -90, end, fill=color, width=w)
-        for deg in (-90, end):
-            a = math.radians(deg)
-            x, y = c + math.cos(a) * rm, c + math.sin(a) * rm
-            d.ellipse((x - w / 2, y - w / 2, x + w / 2, y + w / 2), fill=color)
-    return im.resize((size, size), Image.LANCZOS)
+    """Progress ring (clockwise from 12 o'clock) with round ends."""
+    size, at, cover, angle, x, y = _ring_map()
+    fill = (angle <= frac).astype(np.float32)
+    if 0.0005 < frac < 1:
+        for f in (0.0, frac):
+            a = 2 * math.pi * f
+            dist = np.hypot(x - math.sin(a) * RING_R, y + math.cos(a) * RING_R)
+            fill = np.maximum(fill, np.clip(RING_W / 2 + 0.5 - dist, 0, 1))
+    elif frac <= 0.0005:
+        fill[:] = 0
+    bg, track, color = (np.array(c, dtype=np.float32) for c in (bg, TRACK, color))
+    ring = track + fill[:, None] * (color - track)
+    px = np.empty((size * size, 3), dtype=np.uint8)
+    px[:] = bg.astype(np.uint8)
+    px[at] = (bg + cover[:, None] * (ring - bg) + 0.5).astype(np.uint8)
+    return Image.fromarray(px.reshape(size, size, 3))
 
 
 class Notifier(QObject):
@@ -52,6 +66,7 @@ class Notifier(QObject):
 class TimerMode(Mode):
     id = "timer"
     name = "Timer"
+    group = "Time"
     description = "Countdown timer with a progress ring. The screen flashes when time is up."
     DEFAULTS = {"duration": 25 * 60, "label": "Focus", "beep": True}
 
@@ -109,7 +124,7 @@ class TimerMode(Mode):
 
     def fps(self):
         if self.running:
-            return 30.0
+            return 60.0
         if self.finished_at and time.monotonic() - self.finished_at < 60:
             return 4.0
         return 2.0
@@ -226,6 +241,7 @@ class TimerMode(Mode):
 class StopwatchMode(Mode):
     id = "stopwatch"
     name = "Stopwatch"
+    group = "Time"
     description = "Stopwatch with laps."
 
     def __init__(self, settings):
@@ -263,10 +279,15 @@ class StopwatchMode(Mode):
         d = ImageDraw.Draw(img)
         e = self.elapsed()
         d.text((w / 2, 56 if p else 40), "STOPWATCH", font=font(16, "semibold"), fill=MUTED, anchor="ms")
-        txt = fmt_clock(e, hundredths=True)
-        big = (58 if len(txt) <= 8 else 46) if p else (76 if len(txt) <= 8 else 60)
-        draw_mono(d, (w / 2, 150 if p else 128), txt, font(big, "bold"),
-                  FG if self.running or e == 0 else APPLE_ORANGE, anchor="ms")
+        # The hundredths change on every frame, so they are small: that is what lets them run at 60 fps.
+        txt, cents = fmt_clock(e, hundredths=True).split(".")
+        big = (76 if len(txt) <= 5 else 54) if p else (104 if len(txt) <= 5 else 78)
+        f, fs = font(big, "bold"), font(26, "bold")
+        color = FG if self.running or e == 0 else APPLE_ORANGE
+        tw, sw = mono_width(f, txt)[0], mono_width(fs, "00")[0]
+        x, y = (w - tw - sw - 8) / 2, 154 if p else 138
+        draw_mono(d, (x, y), txt, f, color, anchor="ls")
+        draw_mono(d, (x + tw + 8, y), cents, fs, APPLE_ORANGE if self.running else MUTED, anchor="ls")
         if not self.laps:
             d.text((w / 2, 240 if p else 200), "Start/Lap from the app", font=font(17), fill=MUTED, anchor="ms")
             return img

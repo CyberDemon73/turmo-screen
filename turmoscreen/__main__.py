@@ -97,8 +97,8 @@ def main():
     app.setApplicationName(APP_NAME)
     app.setOrganizationName(APP_NAME)
     app.setDesktopFileName("turmo-screen")
-    if sys.platform != "darwin":
-        app.setStyle("Fusion")
+    from . import theme
+    theme.apply(app)
 
     if not args.render and raise_running_instance():
         return 0  # a second copy would only fight the first one for the serial port

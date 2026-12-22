@@ -1,19 +1,20 @@
-"""GIF mode: plays animated GIF / WebP / APNG files with their own frame timing."""
-import bisect
+"""GIF mode: plays animated GIF / WebP / APNG files as fluidly as the panel allows (see video.py)."""
 import threading
 from pathlib import Path
 
-from PIL import Image, ImageEnhance, ImageFilter, ImageOps, ImageSequence
+from PIL import Image
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QFileDialog, QHBoxLayout, QLabel, QListWidget,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QHBoxLayout, QLabel, QListWidget,
                                QPushButton, QSpinBox)
 
 from ..draw import message_image
+from ..video import MOTION, Clip, load_clip
 from .base import Mode, fill_path_list, panel, selected_paths
 
 GIF_EXTS = {".gif", ".webp", ".png", ".apng"}
-MAX_FRAMES = 400
-MAX_CLIPS = 2  # decoded clips kept in memory (up to ~180 MB each at 400 frames)
+MAX_CLIPS = 2  # prepared clips kept in memory
+FITS = {"smart": "Smart: biggest fluid size", "fit": "Fit the screen", "original": "Original size",
+        "fill": "Fill the screen (crop)"}
 
 
 def is_animated(path):
@@ -24,130 +25,28 @@ def is_animated(path):
         return False
 
 
-class Clip:
-    """Decoded frames already scaled to the screen, plus their timing."""
-
-    def __init__(self, frames, durations):
-        self.frames = frames
-        self.ends = []
-        t = 0
-        for d in durations:
-            t += d
-            self.ends.append(t)
-        self.total = t
-        self.min_duration = min(durations)
-
-    def frame_at(self, ms):
-        return self.frames[bisect.bisect_right(self.ends, ms % self.total) % len(self.frames)]
-
-
-def _scale(frame, fit, size, bg):
-    w, h = size
-    if fit == "fill":
-        return ImageOps.fit(frame, size, Image.LANCZOS)
-    if fit == "fit":
-        out = bg.copy()
-        fg = ImageOps.contain(frame, size, Image.LANCZOS)
-        out.paste(fg, ((w - fg.width) // 2, (h - fg.height) // 2))
-        return out
-    # "original": as-is (shrunk only if bigger than the screen), centered on black
-    fg = frame if frame.width <= w and frame.height <= h else ImageOps.contain(frame, size, Image.LANCZOS)
-    out = Image.new("RGB", size, (0, 0, 0))
-    out.paste(fg, ((w - fg.width) // 2, (h - fg.height) // 2))
-    return out
-
-
-# Measured on the panel: ~4.21 us per pixel byte, ~107 us per update command (see device.py).
-BYTE_US, CMD_US = 4.21, 107.0
-SMOOTH_FPS = 8           # default target for "Smooth video" (best size/smoothness balance)
-SMOOTH_HEADROOM = 0.8    # use 80% of the link so frames arrive on time
-
-
-def _centered(frame, scale, size):
-    """The frame fitted to the screen, shrunk by `scale`, centered on black."""
-    w, h = size
-    fg = ImageOps.contain(frame, (max(8, int(w * scale)), max(8, int(h * scale))), Image.LANCZOS)
-    out = Image.new("RGB", size, (0, 0, 0))
-    out.paste(fg, ((w - fg.width) // 2, (h - fg.height) // 2))
-    return out
-
-
-def _send_ms(frames):
-    """Average time the panel needs per frame change, from the same 4x4-tile diff the driver uses."""
-    if not frames:
-        return 0.0
-    from ..device import TILE, changed_mask, to_rgb565
-    px = [to_rgb565(f) for f in frames]
-    h, w = px[0].shape
-    total = 0.0
-    for a, b in zip(px, px[1:] + px[:1]):
-        tiles = changed_mask(b, a, 1).reshape(h // TILE, TILE, w // TILE, TILE).any(axis=(1, 3))
-        rows = tiles.any(axis=1).sum()
-        total += tiles.sum() * TILE * TILE * 2 * BYTE_US + rows * 1.5 * CMD_US
-    return total / len(px) / 1000
-
-
-def load_clip(path, fit, size, speed=1.0, target_fps=SMOOTH_FPS):
-    with Image.open(path) as im:
-        first = im.convert("RGB")
-        bg = None
-        if fit == "fit":  # a still, blurred backdrop: only the GIF area changes, so it plays faster
-            bg = ImageOps.fit(first, size, Image.LANCZOS).filter(ImageFilter.GaussianBlur(18))
-            bg = ImageEnhance.Brightness(bg).enhance(0.5)
-        # Frames are scaled as they are decoded, so a big GIF never sits in memory at full resolution.
-        raw, durations = [], []
-        for i, fr in enumerate(ImageSequence.Iterator(im)):
-            if i >= MAX_FRAMES:
-                break
-            try:
-                ms = int(fr.info.get("duration") or im.info.get("duration") or 100)
-            except (TypeError, ValueError):
-                ms = 100
-            durations.append(max(20, ms))
-            frame = fr.convert("RGB")
-            if fit != "smooth":
-                frame = _scale(frame, fit, size, bg)
-            elif frame.width > size[0] or frame.height > size[1]:
-                frame = ImageOps.contain(frame, size, Image.LANCZOS)  # "smooth" only ever shrinks from here
-            raw.append(frame)
-    if not raw:
-        raise ValueError("no frames found")
-    if fit != "smooth":
-        return Clip(raw, durations)
-
-    # Smooth video: the biggest size whose frame changes the panel can deliver in time.
-    clip_fps = 1000.0 / (sum(durations) / len(durations)) * speed
-    target = min(float(target_fps), clip_fps)
-    budget_ms = 1000.0 / target * SMOOTH_HEADROOM
-    sample = raw[:: max(1, len(raw) // 24)]  # enough frames to judge, quick to compute
-    chosen, est_ms = 0.2, None
-    for scale in (1.0, 0.9, 0.8, 0.7, 0.6, 0.5, 0.45, 0.4, 0.35, 0.3, 0.25, 0.2):
-        ms = _send_ms([_centered(f, scale, size) for f in sample])
-        if ms <= budget_ms:
-            chosen, est_ms = scale, ms
-            break
-        est_ms = ms
-    clip = Clip([_centered(f, chosen, size) for f in raw], durations)
-    clip.info = (f"{int(chosen * 100)}% size · ~{min(clip_fps, 1000.0 / max(est_ms, 1e-3)):.0f} fps "
-                 f"(clip runs at {clip_fps:.0f} fps)")
-    return clip
-
-
 class GifMode(Mode):
     id = "gif"
     name = "GIF"
-    description = ("Play animated GIFs (also animated WebP/PNG). The screen can only take about 220 KB/s, "
-                   "so full-screen video plays at about 1 fps. \"Smooth video\" measures each GIF and "
-                   "picks the biggest size that still plays fluidly.")
-    DEFAULTS = {"paths": [], "fit": "smooth", "speed": 1.0, "switch": 30, "smooth_fps": 8}
+    group = "Media"
+    description = ("Animated GIF, WebP and PNG files. \"Smart\" cleans up the flicker GIFs have, measures how much "
+                   "changes from frame to frame, and picks the biggest size your screen can play fluidly.")
+    DEFAULTS = {"paths": [], "fit": "smart", "motion": "fluid", "backdrop": False, "speed": 1.0, "switch": 30}
 
     def __init__(self, settings):
         super().__init__(settings)
+        if self.cfg["fit"] not in FITS:  # "smooth" was the name of the automatic size before 2.0
+            self.cfg["fit"] = "smart"
+        if self.cfg["motion"] not in MOTION:
+            self.cfg["motion"] = "fluid"
         self._clips = {}
-        self._loading = set()
+        self._loading = {}  # key -> share done
         self._lock = threading.Lock()
         self._list_widget = None
+        self._planned = self.link
         self._last_now = 0
+        self._shown = None
+        self._wish = None
 
     def set_gifs(self, paths, append=False):
         paths = [str(p) for p in paths if Path(p).suffix.lower() in GIF_EXTS]
@@ -165,18 +64,25 @@ class GifMode(Mode):
         return paths[int(now // max(1, self.cfg["switch"])) % len(paths)]
 
     def _key(self, path):
-        smooth_speed = (float(self.cfg["speed"]), int(self.cfg["smooth_fps"])) if self.cfg["fit"] == "smooth" else None
-        return (path, self.cfg["fit"], self.size, smooth_speed)
+        smart = self.cfg["fit"] == "smart"
+        slot = lambda link: 3 * link[0] + 40 * link[1]  # noqa: E731 - time of a typical slot
+        if abs(slot(self.link) / slot(self._planned) - 1) > 0.12:
+            self._planned = self.link  # this screen is faster or slower than assumed: choose the size again
+        return (path, self.cfg["fit"], self.size, bool(self.cfg["backdrop"]),
+                (self.cfg["motion"], float(self.cfg["speed"]), self._planned) if smart else None)
 
-    def smooth_info(self):
-        """What "Smooth video" picked for the current GIF, for the settings panel."""
+    def info(self):
+        """What is playing, for the settings panel."""
         path = self._current(self._last_now)
-        clip = self._clips.get(self._key(path)) if path else None
-        if self.cfg["fit"] != "smooth":
+        if not path:
             return ""
+        key = self._key(path)
+        clip = self._clips.get(key)
         if isinstance(clip, Clip):
-            return getattr(clip, "info", "")
-        return "Measuring the best size…" if path else ""
+            return clip.info
+        if key in self._loading:
+            return f"Preparing… {self._loading[key] * 100:.0f}%"
+        return ""
 
     def _clip(self, path):
         key = self._key(path)
@@ -184,18 +90,22 @@ class GifMode(Mode):
             clip = self._clips.get(key)
             if clip is not None or key in self._loading:
                 return clip
-            self._loading.add(key)
+            self._loading[key] = 0.0
+
+        def progress(share):
+            self._loading[key] = share
 
         def work():
             try:
-                c = load_clip(path, key[1], key[2], float(self.cfg["speed"]), int(self.cfg["smooth_fps"]))
+                c = load_clip(path, key[1], key[2], float(self.cfg["speed"]), self.cfg["motion"], self._planned,
+                              key[3], progress)
             except Exception as e:
                 c = e
             with self._lock:
                 while len(self._clips) >= MAX_CLIPS:  # dicts keep insertion order: drop the oldest
                     del self._clips[next(iter(self._clips))]
                 self._clips[key] = c
-                self._loading.discard(key)
+                self._loading.pop(key, None)
 
         threading.Thread(target=work, name="gif-loader", daemon=True).start()
         return None
@@ -205,7 +115,11 @@ class GifMode(Mode):
         clip = self._clips.get(self._key(path)) if path else None
         if isinstance(clip, Clip):
             return max(1.0, min(60.0, 1000.0 / clip.min_duration * float(self.cfg["speed"])))
-        return 4.0
+        return 8.0
+
+    def take_transition(self):
+        wish, self._wish = self._wish, None
+        return wish
 
     def render(self, now):
         self._last_now = now
@@ -215,9 +129,14 @@ class GifMode(Mode):
                                  size=self.size)
         clip = self._clip(path)
         if clip is None:
-            return message_image("Loading GIF…", Path(path).name, size=self.size)
+            share = self._loading.get(self._key(path), 0.0)
+            return message_image("Preparing GIF" + (f"  {share * 100:.0f}%" if share else "…"), Path(path).name,
+                                 size=self.size)
         if isinstance(clip, Exception):
             return message_image("Can't play GIF", f"{Path(path).name}: {clip}"[:80], size=self.size)
+        if clip is not self._shown:
+            self._wish = "iris" if self._shown is not None else None
+            self._shown = clip
         return clip.frame_at(now * 1000 * float(self.cfg["speed"]))
 
     def _refresh_list(self):
@@ -255,27 +174,36 @@ class GifMode(Mode):
         clear.clicked.connect(lambda: self.set_gifs([]))
 
         fit = QComboBox()
-        fit.addItem("Smooth video (auto size)", "smooth")
-        fit.addItem("Fit, on blurred background", "fit")
-        fit.addItem("Original size, centered", "original")
-        fit.addItem("Fill screen (crop, slowest)", "fill")
+        for k, label in FITS.items():
+            fit.addItem(label, k)
         fit.setCurrentIndex(max(0, fit.findData(self.cfg["fit"])))
-        fit.currentIndexChanged.connect(lambda: self.set("fit", fit.currentData()))
-        form.addRow("Scaling:", fit)
-        smooth = QSpinBox()
-        smooth.setRange(3, 30)
-        smooth.setSuffix(" fps")
-        smooth.setValue(int(self.cfg["smooth_fps"]))
-        smooth.setToolTip("Higher = more fluid but smaller picture; lower = bigger picture but choppier.\n"
-                          "Only used by \"Smooth video\".")
-        smooth.valueChanged.connect(lambda v: self.set("smooth_fps", v))
-        form.addRow("Target smoothness:", smooth)
+        form.addRow("Size:", fit)
+        motion = QComboBox()
+        for k, label in MOTION.items():
+            motion.addItem(label, k)
+        motion.setCurrentIndex(max(0, motion.findData(self.cfg["motion"])))
+        motion.setToolTip("Fluid: computes the frames in between, so a 10 fps GIF can move at up to 60 fps.\n"
+                          "Balanced: the file's own frame rate, as big as still arrives complete.\n"
+                          "Big picture: larger; moving parts are refreshed first, the rest catches up.")
+        motion.currentIndexChanged.connect(lambda: self.set("motion", motion.currentData()))
+        form.addRow("Motion:", motion)
+
+        def fit_changed():
+            self.set("fit", fit.currentData())
+            motion.setEnabled(fit.currentData() == "smart")
+
+        fit.currentIndexChanged.connect(fit_changed)
+        motion.setEnabled(self.cfg["fit"] == "smart")
+        backdrop = QCheckBox("Blurred backdrop around the picture")
+        backdrop.setChecked(bool(self.cfg["backdrop"]))
+        backdrop.toggled.connect(lambda v: self.set("backdrop", v))
+        form.addRow("", backdrop)
         info = QLabel()
-        info.setStyleSheet("color: palette(placeholder-text);")
-        form.addRow("", info)
+        info.setObjectName("hint")
+        form.addRow("Playing:", info)
         timer = QTimer(w)
-        timer.timeout.connect(lambda: info.setText(self.smooth_info()))
-        timer.start(500)
+        timer.timeout.connect(lambda: info.setText(self.info()))
+        timer.start(400)
 
         speed = QDoubleSpinBox()
         speed.setRange(0.25, 4.0)
