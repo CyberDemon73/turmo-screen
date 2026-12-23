@@ -229,6 +229,8 @@ own exit code.
 | **Ctrl+F** | Searches the modes |
 | **Ctrl+←** / **Ctrl+→** | Steps through the modes |
 
+On a Mac, press **⌘** instead of **Ctrl**.
+
 You can also drag a photo or GIF onto the preview to show it. Closing the window keeps the app running in the system tray (the
 menu bar on macOS); quit from the tray icon.
 
@@ -320,11 +322,13 @@ No vendor software or driver is needed.
 
 ## Platforms
 
-| System | Tested with a real screen |
-|---|---|
-| **Linux** (X11, Wayland) | Yes, version 2.0. The features new in 2.1 and 2.2 have been tested on a simulated screen so far |
-| **Windows 10, 11** | Yes, version 1. Version 2 has not been tested there yet |
-| **macOS 14 or newer** | Not yet |
+| System | Automated tests | Tested with a real screen |
+|---|---|---|
+| **Linux** (X11, Wayland) | Yes | Yes, version 2.0. The features new in 2.1 and 2.2 have been tested on a simulated screen so far |
+| **Windows 10, 11** | Yes | Yes, version 1. Version 2 not yet |
+| **macOS 14 or newer** | Yes | Not yet |
+
+The automated tests run for every release. They also start the finished app and draw every mode with it.
 
 **Devices** works best on Linux. Elsewhere it needs `adb` for Android phones or the libimobiledevice tools for iPhones, and it
 doesn't show recovery, DFU or fastboot modes.

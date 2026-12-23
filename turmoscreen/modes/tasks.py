@@ -2,6 +2,7 @@
 the constellation of the day. Also a star map by due date, a board and a plain list. Edited in task_manager.py."""
 import math
 import random
+import sys
 import time
 import zlib
 from datetime import datetime
@@ -28,6 +29,7 @@ VIEWS = {"mission": "Mission Control", "map": "Star map (by due date)", "board":
          "rotate": "Rotate through all"}
 PRIORITY_COLORS = ((112, 120, 144), (96, 168, 240), (248, 184, 64), (248, 88, 72))
 LATE, GOLD = (248, 88, 72), (248, 200, 96)
+KEY = "Cmd+K" if sys.platform == "darwin" else "Ctrl+K"
 SPACE, WHITE, DIM, FAINT = (8, 12, 32), (240, 244, 248), (144, 152, 184), (40, 48, 80)
 TAG_COLORS = ((104, 176, 248), (248, 144, 96), (120, 216, 152), (216, 144, 248), (248, 200, 96), (248, 120, 168),
               (96, 216, 216), (176, 184, 248))
@@ -259,7 +261,7 @@ class TasksMode(Mode):
         if not todo:
             none = not self.book.tasks and not n
             text(18, 104, "No missions yet" if none else "All clear", 32, WHITE, "bold")
-            for i, line in enumerate(wrap("Add one in the app, or press Ctrl+K and type  + call mom tomorrow 5pm" if none else
+            for i, line in enumerate(wrap(f"Add one in the app, or press {KEY} and type  + call mom tomorrow 5pm" if none else
                                           f"{n} mission{'s' if n != 1 else ''} completed today. Enjoy the view.",
                                           font(16), width, 4)):
                 text(18, 134 + i * 22, line, 16, DIM)

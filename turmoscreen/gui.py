@@ -143,7 +143,7 @@ class MainWindow(QMainWindow):
                     self._add_row(m.id, m.name, m.id)
         self._add_header("Device")
         self._add_row(SCREEN_PAGE, "Screen", "screen")
-        more = QPushButton("Commands   Ctrl+K")
+        more = QPushButton("Commands   " + QKeySequence("Ctrl+K").toString(QKeySequence.SequenceFormat.NativeText))  # ⌘K on a Mac
         more.clicked.connect(self.open_palette)
         col.addWidget(more)
         return side
