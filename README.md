@@ -324,7 +324,7 @@ No vendor software or driver is needed.
 
 | System | Automated tests | Tested with a real screen |
 |---|---|---|
-| **Linux** (X11, Wayland) | Yes | Yes, version 2.0. The features new in 2.1 and 2.2 have been tested on a simulated screen so far |
+| **Linux** (X11, Wayland) | Yes | Yes, version 2.2 |
 | **Windows 10, 11** | Yes | Yes, version 1. Version 2 not yet |
 | **macOS 14 or newer** | Yes | Not yet |
 
@@ -361,15 +361,18 @@ The app therefore sends 60 small updates per second, with the most visible chang
 
 | Mode | Complete frames per second |
 |---|---|
-| Claude Tokens, Arena, Focus, Timer, Message, Orbit | **59–60** |
-| Little World | 57 |
+| Claude Tokens, Arena, Focus, Timer, Message, Orbit, Tasks | **59–60** |
+| Little World, Network, opencode alert | 57 |
+| Claude alert | 54 |
 | Stopwatch | 54 |
 | Code Rain | 50 |
 | Clock with a sweeping hand | 35 |
 | Token Reef with seven fish | 32–38 |
+| Devices | 30, on purpose |
+| Tasks, during a launch | 22 |
 
 <details>
-<summary><b>GIFs, and modes measured on a simulated screen</b></summary>
+<summary><b>GIFs</b></summary>
 
 GIFs at the size that *Smart* chose by itself, unless noted:
 
@@ -382,19 +385,9 @@ GIFs at the size that *Smart* chose by itself, unless noted:
 
 A still background plays best. Film grain and camera movement change every pixel and are the hardest case.
 
-These were measured on a simulated screen with the same timing, not on the real one. The more is moving, the lower the number:
-
-| Mode | Complete frames per second |
-|---|---|
-| Tasks, launch pad | 53–60 |
-| Tasks, during a launch | 31–38 |
-| Tasks, star map | 26–60 |
-| Network | 32–60 |
-| Agent alerts | 35–58 |
-
 </details>
 
-All other numbers come from a real screen on Linux in a virtual machine.
+All numbers come from a real screen on Linux in a virtual machine.
 
 ---
 
