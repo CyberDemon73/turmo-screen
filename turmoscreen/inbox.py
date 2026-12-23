@@ -93,6 +93,13 @@ class Inbox:
 
 
 # ---------------------------------------------------------------- agents that wait for an answer
+def children(pid):
+    try:
+        return psutil.Process(pid).children() if pid and psutil is not None else []
+    except (psutil.Error, OSError):
+        return []
+
+
 class Wait:
     def __init__(self, m, now):
         self.agent = m["agent"]
@@ -108,6 +115,8 @@ class Wait:
         self.transcript = path if isinstance(path, str) and path.endswith(".jsonl") and os.path.isabs(path) else None
         self.offset = None
         self.tool_id = None
+        self.before = {c.pid for c in children(self.pid)}  # what the agent was already running when it asked
+        self.seen = {}                                     # {pid: when it was first seen} of what it started since
 
     @property
     def reason(self):
@@ -160,7 +169,7 @@ class Waits:
         """Forget the waits that are over."""
         now = time.time() if now is None else now
         for key, w in list(self.items.items()):
-            if now - w.at > WAIT_LIMIT or self._gone(w) or self._answered(w) or self._running(w, now):
+            if now - w.at > WAIT_LIMIT or self._gone(w) or self._answered(w) or self._running(w):
                 del self.items[key]
 
     @staticmethod
@@ -168,17 +177,19 @@ class Waits:
         return w.pid is not None and psutil is not None and not psutil.pid_exists(w.pid)
 
     @staticmethod
-    def _running(w, now):
-        """An allowed command shows as a new child of the agent long before its result is written down."""
-        if w.pid is None or psutil is None or w.tool.lower() not in ("bash", "shell", "powershell"):
+    def _running(w):
+        """An allowed command shows as a new child of the agent long before its result is written down. Start times are
+        not used: the system reports them up to a second off, and more after its clock was set."""
+        if w.tool.lower() not in ("bash", "shell", "powershell"):
             return False
-        try:
-            for c in psutil.Process(w.pid).children():
-                born = c.create_time()
-                if born > w.at + 0.2 and now - born > 2 and not any("turmo" in a for a in c.cmdline()):
+        now, new = time.monotonic(), [c for c in children(w.pid) if c.pid not in w.before]
+        w.seen = {c.pid: w.seen.get(c.pid, now) for c in new}
+        for c in new:
+            try:
+                if now - w.seen[c.pid] > 2 and not any("turmo" in a for a in c.cmdline()):
                     return True
-        except (psutil.Error, OSError):
-            pass
+            except (psutil.Error, OSError):
+                pass
         return False
 
     @staticmethod

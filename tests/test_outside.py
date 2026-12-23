@@ -156,14 +156,16 @@ class Waiting(unittest.TestCase):
 
     @unittest.skipIf(sys.platform == "win32", "starts a POSIX shell")
     def test_an_allowed_command_ends_it(self):
+        def start(*command):
+            p = subprocess.Popen(command)
+            self.addCleanup(p.wait)
+            self.addCleanup(p.kill)
+        start("sleep", "20")  # already running when it asks
         w = inbox.Waits()
         self.wait(w, time.time(), pid=os.getpid())
-        w.check()
-        self.assertEqual(len(w.items), 1)
-        time.sleep(0.3)
-        p = subprocess.Popen(["sleep", "20"])
-        self.addCleanup(p.wait)
-        self.addCleanup(p.kill)
+        start("sh", "-c", "sleep 20; : turmo")  # another question's hook
+        self.assertFalse(until(lambda: w.check() or not w.items, 3))
+        start("sleep", "20")
         self.assertTrue(until(lambda: w.check() or not w.items, 6))
 
     def test_bars(self):
