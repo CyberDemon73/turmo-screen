@@ -510,6 +510,17 @@ class Engine(QObject):
         except Exception:
             return 0.5
 
+    def _pause(self, until):
+        """Wait for the next frame. True if a command came in meanwhile. On Windows waiting for an event ends up to
+        16 ms late, a whole frame, so the last part is a plain sleep, which is exact."""
+        coarse = until - time.monotonic() - (0.02 if sys.platform == "win32" else 0)
+        if coarse > 0 and self._wake.wait(coarse):
+            return True
+        rest = until - time.monotonic()
+        if rest > 0:
+            time.sleep(rest)
+        return self._wake.is_set()
+
     def _run(self):
         rendered, mark, due, preview_due = 0, time.monotonic(), time.monotonic(), 0.0
         is_night, on = False, True
@@ -582,7 +593,7 @@ class Engine(QObject):
             due = max(due + period, now - period)
             if self._thumbs:
                 due = min(due, now + THUMB_SECONDS)
-            if due > now and self._wake.wait(due - now):
+            if due > now and self._pause(due):
                 due = time.monotonic()  # woken by a command: draw right away
             self._wake.clear()
         self._close()

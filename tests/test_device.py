@@ -32,6 +32,16 @@ def picture(size, seed):
     return img
 
 
+def keeps_time():
+    """Whether this computer is free enough to measure 60 Hz on. Shared build machines can be hopelessly overloaded."""
+    late = []
+    for _ in range(40):
+        t = time.perf_counter()
+        time.sleep(1 / 60)
+        late.append(time.perf_counter() - t - 1 / 60)
+    return sorted(late)[35] < 0.004
+
+
 class Pictures(unittest.TestCase):
     def _exact(self, o, n):
         kinds = list(TRANSITIONS)
@@ -99,6 +109,7 @@ class Pacing(unittest.TestCase):
     """With the real panel's speed emulated."""
 
     def test_sixty_updates_per_second_under_overload(self):
+        free = keeps_time()
         p = FakePanel(cmd_ms=0.45, packet_ms=0.285)
         s = connect(p)
         self.assertAlmostEqual(s.packet_ms, 0.285, delta=0.06)
@@ -110,11 +121,15 @@ class Pacing(unittest.TestCase):
             i += 1
             time.sleep(1 / 60)
         rate = (s.slots - n0) / (time.monotonic() - t0)
-        self.assertGreater(rate, 50)
-        self.assertGreater(s.backlog, 0.2)
+        backlog = s.backlog
         s.close()
+        if rate <= 50 and not (free and keeps_time()):
+            self.skipTest(f"this computer is too busy to measure it ({rate:.0f} per second)")
+        self.assertGreater(rate, 50)
+        self.assertGreater(backlog, 0.2)
 
     def test_small_motion_arrives_complete(self):
+        free = keeps_time()
         p = FakePanel(cmd_ms=0.45, packet_ms=0.285)
         s = connect(p)
         base = Image.new("RGB", (480, 320), (24, 24, 24))
@@ -126,8 +141,11 @@ class Pacing(unittest.TestCase):
             ImageDraw.Draw(img).ellipse((100 + i, 100, 124 + i, 124), fill=(250, 160, 60))
             s.show(img)
             time.sleep(max(0, t0 + (i + 1) / 60 - time.monotonic()))
-        self.assertGreaterEqual(s.frames - f0, 56)
+        frames = s.frames - f0
         s.close()
+        if frames < 56 and not (free and keeps_time()):
+            self.skipTest(f"this computer is too busy to measure it ({frames} of 60)")
+        self.assertGreaterEqual(frames, 56)
 
 
 class Failures(unittest.TestCase):
