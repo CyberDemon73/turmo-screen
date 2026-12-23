@@ -1,14 +1,15 @@
 """Connections to other programs, each switched on by the user: hooks in Claude Code and opencode that say when the
 agent waits, and the `turmo` command. Every one can be taken out again, and touches nothing but its own entries."""
+import functools
 import json
 import os
 import pkgutil
-import shlex
 import shutil
 import sys
 from pathlib import Path
 
 from .inbox import Inbox
+from .background import run
 from .settings import config_dir
 
 MARK = "Turmo Screen command line"
@@ -78,15 +79,24 @@ def read(path):
         return ""
 
 
+@functools.lru_cache(maxsize=1)
 def python():
     """A Python for the scripts: the packaged app cannot run them itself."""
     if not getattr(sys, "frozen", False):
         return sys.executable
     for name in ("python3", "python") if sys.platform != "win32" else ("py", "python"):
         found = shutil.which(name)
-        if found:
+        if found and (sys.platform != "win32" or works(found)):
             return found
     return None
+
+
+def works(program):
+    """Windows has a "python" that only offers to install it from the Store."""
+    try:
+        return run([program, "-I", "-c", "pass"], 10)[0] == 0
+    except OSError:
+        return False
 
 
 class Refused(Exception):
@@ -108,11 +118,17 @@ class ClaudeHook:
         return self.path.parent.is_dir()
 
     def entry(self):
-        command = f"{shlex.quote(python() or 'python3')} -I {shlex.quote(str(self.script))} --hook claude"
-        return {"type": "command", "command": command, "async": True, "timeout": 10}
+        # With "args" no shell is involved. On Windows it could be Git Bash or PowerShell, which quote differently, and
+        # there a hook that fails in PowerShell can block Claude.
+        return {"type": "command", "command": python() or "python3", "args": ["-I", str(self.script), "--hook", "claude"],
+                "async": True, "timeout": 10}
 
     def _mine(self, handler):
-        return isinstance(handler, dict) and str(self.script) in str(handler.get("command")) and "--hook" in str(handler.get("command"))
+        if not isinstance(handler, dict):
+            return False
+        args = handler.get("args") if isinstance(handler.get("args"), list) else []
+        words = " ".join(map(str, (handler.get("command"), *args)))
+        return str(self.script) in words and "--hook" in words
 
     def _load(self):
         if not self.path.exists():
@@ -136,8 +152,9 @@ class ClaudeHook:
 
     def plan(self):
         """What installing changes, for the user to read first."""
+        entry = self.entry()
         lines = [f'  "{event}"' + (f"  (only {matcher.replace('|', ', ')})" if matcher else "") for event, matcher in self.EVENTS]
-        return (f"This adds three hooks to\n{self.path}\n\n" + "\n".join(lines) + f"\n\nEach one runs:\n{self.entry()['command']}\n\n"
+        return (f"This adds three hooks to\n{self.path}\n\n" + "\n".join(lines) + f"\n\nEach one runs:\n{' '.join((entry['command'], *entry['args']))}\n\n"
                 "in the background when Claude asks you something. It passes on which kind of tool is asking and the folder's "
                 "name, never the command or the text. It cannot allow, block or change anything. A copy of the file as it is "
                 "now is kept next to it.")
@@ -268,7 +285,7 @@ class Command:
             self.script.unlink(missing_ok=True)
 
     def refresh(self):
-        if self.installed() and read(self.path) != self.text():
+        if self.installed() and read(self.path) != self.text().replace("\r\n", "\n"):
             self.install()
 
 

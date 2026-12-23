@@ -203,11 +203,12 @@ class Links(unittest.TestCase):
         if os.name == "posix":
             self.assertEqual(hook.path.stat().st_mode & 0o777, 0o600)
         self.assertEqual((hook.path.parent / "settings.before-turmo.json").read_text(encoding="utf-8"), text)
-        # the stored command really works, from a shell, as Claude Code runs it
+        # the stored command really works, started without a shell, as Claude Code does with "args"
         box = inbox.Inbox()
         box.open()
         event = json.dumps({"session_id": "s", "cwd": "/a/b", "hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion", "tool_input": {}})
-        r = subprocess.run(now["hooks"]["PreToolUse"][0]["hooks"][0]["command"], shell=True, input=event, capture_output=True, text=True)
+        ours = now["hooks"]["PreToolUse"][0]["hooks"][0]
+        r = subprocess.run([ours["command"], *ours["args"]], input=event, capture_output=True, text=True)
         self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "", ""))
         self.assertEqual([m["tool"] for m in box.read()], ["AskUserQuestion"])
         hook.remove()
@@ -301,6 +302,7 @@ class Icon(unittest.TestCase):
 
 
 class Devices(unittest.TestCase):
+    @unittest.skipIf(sys.platform == "win32", "Linux only, and its folder names are not allowed there")
     def test_usb(self):
         root = Path(HOME) / "usb"
 

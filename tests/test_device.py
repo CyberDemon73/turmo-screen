@@ -44,8 +44,10 @@ class Pictures(unittest.TestCase):
                 img = picture(logical_size(o), seed)
                 s.show(img)
                 self.assertTrue(s.flush(5))
-            time.sleep(0.8 if tolerance else 0)  # small leftovers are repaired once the picture is still
-            np.testing.assert_array_equal(p.fb, on_panel(to_rgb565(img, True), o))
+            want, end = on_panel(to_rgb565(img, True), o), time.monotonic() + (8 if tolerance else 0)
+            while time.monotonic() < end and not np.array_equal(p.fb, want):
+                time.sleep(0.05)  # small leftovers are repaired once the picture is still
+            np.testing.assert_array_equal(p.fb, want)
             self.assertEqual(p.spill, 0)
             s.close()
 
