@@ -25,7 +25,7 @@ jobs:
       matrix:
         include:
           - { name: windows-x64, os: windows-latest }
-          - { name: macos-apple-silicon, os: macos-15 }
+          - { name: macos-apple-silicon, os: macos-latest }  # macos-15 had no free machine for v2.2.0
           - { name: macos-intel, os: macos-15-intel }
           - { name: linux-x64, os: ubuntu-22.04 }  # the oldest one: the app then runs on newer systems too
     defaults:

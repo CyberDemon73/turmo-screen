@@ -326,7 +326,7 @@ No vendor software or driver is needed.
 |---|---|---|
 | **Linux** (X11, Wayland) | Yes | Yes, version 2.2 |
 | **Windows 10, 11** | Yes | Yes, version 1. Version 2 not yet |
-| **macOS 14 or newer** | Yes | Not yet |
+| **macOS 14 or newer** | Yes, on macOS 15 and 26 | Not yet |
 
 The automated tests run for every release. They also start the finished app and draw every mode with it.
 
