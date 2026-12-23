@@ -280,6 +280,26 @@ class OnTheScreen(Running):
         self.assertFalse(cli.app_running(box.folder))
 
 
+class Icon(unittest.TestCase):
+    def test_every_size_is_drawn_for_itself(self):
+        from PIL import Image, ImageChops
+
+        import build
+        from turmoscreen.draw import app_icon_image
+        real = sys.platform
+        self.addCleanup(setattr, sys, "platform", real)
+        for name, kind in (("win32", ".ico"), ("darwin", ".icns"), ("linux", ".png")):
+            sys.platform = name
+            path = build.save_icon(Path(HOME))
+            sys.platform = real
+            self.assertEqual(path.suffix, kind)
+            Image.open(path).load()
+        for size in (16, 32, 48, 256):
+            icon = Image.open(Path(HOME) / "icon.ico")
+            icon.size = (size, size)
+            self.assertIsNone(ImageChops.difference(icon.convert("RGBA"), app_icon_image(size)).getbbox())
+
+
 class Devices(unittest.TestCase):
     def test_usb(self):
         root = Path(HOME) / "usb"

@@ -13,7 +13,7 @@
 ![Qt](https://img.shields.io/badge/GUI-PySide6%20%2F%20Qt%206-41CD52?logo=qt&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-blue)
 
-<img src="docs/images/hero.png" alt="Turmo Screen showing the Claude Code token dashboard and an analog clock" width="100%">
+<img src="docs/images/hero.png" alt="Turmo Screen showing the AI Arena and Little World modes" width="100%">
 
 </div>
 
@@ -528,6 +528,7 @@ Add `HelloMode` to `MODE_CLASSES` in [`turmoscreen/modes/__init__.py`](turmoscre
 - Full-screen alert when Claude Code or opencode waits for you
 - The `turmo` command for scripts and terminals
 - New mode: Devices
+- Downloads for Windows, macOS and Linux, and a new icon
 
 **2.1**
 - Tasks rebuilt as Mission Control, with plain-language entry, reminders, repeats, steps and a timer

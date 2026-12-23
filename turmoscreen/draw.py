@@ -167,46 +167,36 @@ def spark(size, t, active, bg=BG, color=ORANGE, ss=3):
 
 
 def app_icon_image(size):
-    """App icon: a main monitor with a small second screen in front showing a mini chart,
-    on an orange-to-pink gradient tile (RGBA)."""
-    ss = 4
-    n = size * ss
+    """App icon: a little screen with a friendly face on an orange-to-pink tile (RGBA). Up to 32 pixels only the eyes."""
+    n = max(size * 4, 512)
     small = size <= 32
-
-    # gradient tile
     yy, xx = np.mgrid[0:n, 0:n]
     a = ((xx + yy) / (2 * n))[..., None]
-    grad = np.array((255, 138, 76), float) * (1 - a) + np.array((222, 54, 110), float) * a
+    grad = np.array((255, 146, 76), float) * (1 - a) + np.array((226, 60, 104), float) * a
     tile = Image.fromarray(grad.astype(np.uint8), "RGB").convert("RGBA")
     mask = Image.new("L", (n, n), 0)
-    m = n * 0.04
-    ImageDraw.Draw(mask).rounded_rectangle((m, m, n - m, n - m), radius=n * 0.22, fill=255)
+    ImageDraw.Draw(mask).rounded_rectangle((n * 0.04, n * 0.04, n * 0.96, n * 0.96), radius=n * 0.22, fill=255)
     tile.putalpha(mask)
 
     layer = Image.new("RGBA", (n, n), (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
-    white = (255, 255, 255, 255)
-    if not small:
-        # main monitor behind: outline + stand
-        bx = (n * 0.16, n * 0.20, n * 0.70, n * 0.56)
-        d.rounded_rectangle(bx, radius=n * 0.05, outline=(255, 255, 255, 140), width=int(n * 0.035))
-        d.rounded_rectangle((n * 0.38, n * 0.56, n * 0.48, n * 0.66), radius=n * 0.01, fill=(255, 255, 255, 140))
-    # the second screen in front
-    fx = (n * 0.36, n * 0.42, n * 0.86, n * 0.80) if not small else (n * 0.16, n * 0.26, n * 0.84, n * 0.74)
-    d.rounded_rectangle(fx, radius=n * 0.06, fill=white)
-    inset = n * (0.035 if not small else 0.06)
-    ix0, iy0, ix1, iy1 = fx[0] + inset, fx[1] + inset, fx[2] - inset, fx[3] - inset
-    d.rounded_rectangle((ix0, iy0, ix1, iy1), radius=n * 0.03, fill=(30, 27, 38, 255))
-    # mini bar chart on the second screen
-    heights = (0.45, 0.8, 0.6, 1.0) if not small else (0.5, 0.95, 0.7)
-    gap = (ix1 - ix0) * 0.12
-    bw = ((ix1 - ix0) - gap * (len(heights) + 1)) / len(heights)
-    base = iy1 - (iy1 - iy0) * 0.16
-    top = iy0 + (iy1 - iy0) * 0.16
-    colors = [(255, 160, 90, 255), (255, 120, 110, 255), (240, 90, 130, 255), (255, 190, 100, 255)]
-    for i, h in enumerate(heights):
-        x0 = ix0 + gap + i * (bw + gap)
-        d.rounded_rectangle((x0, base - (base - top) * h, x0 + bw, base), radius=bw * 0.3, fill=colors[i])
+    cream, ink, glow = (255, 246, 236, 255), (27, 24, 34, 255), (255, 176, 84, 255)
+
+    def box(x0, y0, x1, y1, r, fill):
+        d.rounded_rectangle((n * x0, n * y0, n * x1, n * y1), radius=n * r, fill=fill)
+    if small:
+        box(0.13, 0.22, 0.87, 0.78, 0.12, cream)
+        box(0.20, 0.29, 0.80, 0.71, 0.06, ink)
+        box(0.32, 0.39, 0.42, 0.61, 0.04, glow)
+        box(0.58, 0.39, 0.68, 0.61, 0.04, glow)
+    else:
+        box(0.42, 0.70, 0.58, 0.80, 0.01, (*cream[:3], 190))  # stand
+        box(0.33, 0.79, 0.67, 0.835, 0.018, cream)
+        box(0.15, 0.21, 0.85, 0.72, 0.10, cream)
+        box(0.195, 0.255, 0.805, 0.675, 0.06, ink)
+        box(0.335, 0.345, 0.405, 0.485, 0.035, glow)
+        box(0.595, 0.345, 0.665, 0.485, 0.035, glow)
+        d.arc((n * 0.42, n * 0.44, n * 0.58, n * 0.585), 25, 155, fill=glow, width=int(n * 0.028))
     tile.alpha_composite(layer)
     return tile.resize((size, size), Image.LANCZOS)
 

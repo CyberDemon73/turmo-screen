@@ -15,20 +15,29 @@ ROOT = Path(__file__).resolve().parent
 APP_FILE_NAME = "Turmo Screen" if sys.platform == "darwin" else "TurmoScreen"
 
 
+def save_icon(folder):
+    """The icon file of this system. Each size is drawn for itself: shrinking the large one blurs the small ones."""
+    from turmoscreen.draw import app_icon_image
+
+    if sys.platform == "linux":
+        path, sizes = folder / "icon.png", (512,)
+    elif sys.platform == "darwin":
+        path, sizes = folder / "icon.icns", (1024, 32, 64, 128, 256, 512)
+    else:
+        path, sizes = folder / "icon.ico", (256, 16, 20, 24, 32, 40, 48, 64, 128)
+    first, *others = [app_icon_image(s) for s in sizes]
+    more = {"sizes": [(s, s) for s in sizes]} if path.suffix == ".ico" else {}
+    first.save(path, append_images=others, **more)
+    return path
+
+
 def main():
     subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "pyinstaller"])
     sys.path.insert(0, str(ROOT))
-    from turmoscreen.draw import app_icon_image
 
     build = ROOT / "build"
     build.mkdir(exist_ok=True)
-    if sys.platform == "win32":
-        icon = build / "icon.ico"
-        app_icon_image(256).save(icon, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128),
-                                              (256, 256)])
-    else:
-        icon = build / "icon.png"  # PyInstaller turns it into .icns on macOS
-        app_icon_image(1024).save(icon)
+    icon = save_icon(build)
 
     args = [
         sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
