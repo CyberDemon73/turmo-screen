@@ -9,7 +9,7 @@
 ![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white)
 ![macOS](https://img.shields.io/badge/macOS-supported-000000?logo=apple&logoColor=white)
 ![Linux](https://img.shields.io/badge/Linux-supported-FCC624?logo=linux&logoColor=black)
-![Python](https://img.shields.io/badge/Python-3.9%2B-3776AB?logo=python&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
 ![Qt](https://img.shields.io/badge/GUI-PySide6%20%2F%20Qt%206-41CD52?logo=qt&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-blue)
 
@@ -37,37 +37,45 @@ There are 24 screens ("modes"), each with a landscape and a portrait layout.
 
 ## Quick start
 
-You need a [supported screen](#supported-screens) and **Python 3.9 or newer**.
+You need a [supported screen](#supported-screens). Nothing else has to be installed.
 
-**1. Get the code**
+**1. Download the app** from the [latest release](https://github.com/CyberDemon73/turmo-screen/releases/latest) and unpack it:
+
+| System | File | Start |
+|---|---|---|
+| Windows 10, 11 | `TurmoScreen-…-windows-x64.zip` | `TurmoScreen.exe` |
+| Mac with Apple Silicon (M1 or newer), macOS 14+ | `TurmoScreen-…-macos-apple-silicon.zip` | `Turmo Screen` |
+| Mac with Intel, macOS 14+ | `TurmoScreen-…-macos-intel.zip` | `Turmo Screen` |
+| Linux, 64-bit (Ubuntu 22.04, Debian 12, Fedora 36 or newer) | `TurmoScreen-…-linux-x64.tar.gz` | `./TurmoScreen` |
+
+**2. Allow it to run**
+
+- **Windows** may say "Windows protected your PC", because the app is not signed. Choose *More info → Run anyway*.
+- **macOS** blocks the first start, because the app is not notarized by Apple. Open *System Settings → Privacy & Security*,
+  scroll down and choose *Open Anyway*.
+- **Linux** needs permission to use the screen, once. In the unpacked folder:
+
+  ```bash
+  sudo cp 70-turmo-screen.rules /etc/udev/rules.d/
+  sudo udevadm control --reload && sudo udevadm trigger
+  ```
+
+**3. Start it and plug in the screen.** The app finds the screen and connects by itself. Then pick a mode in the sidebar: the
+preview shows exactly what is on the screen, and the options below it apply at once.
+
+Close the screen vendor's own app first: only one program can use the screen at a time.
+
+### Run it from the source code
+
+This needs **Python 3.10 or newer**.
 
 ```bash
 git clone https://github.com/CyberDemon73/turmo-screen.git
 cd turmo-screen
 ```
 
-**2. Linux only: allow your user to open the screen** (once)
-
-```bash
-sudo cp linux/70-turmo-screen.rules /etc/udev/rules.d/
-sudo udevadm control --reload && sudo udevadm trigger
-```
-
-**3. Start it**
-
-| System | Command |
-|---|---|
-| Windows | `run.bat` |
-| macOS | `sh run.sh` |
-| Linux | `sh run.sh` |
-
-The first start creates a local Python environment and installs what the app needs. After that:
-
-1. Plug in the screen. The app finds it and connects by itself.
-2. Pick a mode in the sidebar. The preview shows exactly what is on the screen.
-3. Change the mode's options below the preview. They apply at once.
-
-Close the screen vendor's own app first: only one program can use the screen at a time.
+Then start it with `run.bat` on Windows or `sh run.sh` on macOS and Linux. The first start creates a local Python environment
+and installs what the app needs. On Linux, the file for the permission above is in the `linux` folder.
 
 ---
 
@@ -184,6 +192,7 @@ To see what it looks like, press **Ctrl+K** and choose *Test the "needs you" scr
 ## The turmo command
 
 `turmo` lets any script or terminal use the screen while the app is running. Switch it on under **Screen → Connections**.
+It needs Python 3 on your computer, and so does the alert for Claude Code.
 
 | Command | What happens |
 |---|---|
@@ -283,7 +292,7 @@ Other things worth knowing:
 
 | Problem | What to do |
 |---|---|
-| **The port is busy or not permitted** | Close the vendor's app or a second Turmo Screen. On Linux, do step 2 of the [quick start](#quick-start). |
+| **The port is busy or not permitted** | Close the vendor's app or a second Turmo Screen. On Linux, see step 2 of the [quick start](#quick-start). |
 | **Screen not found** | Plug it in again and press ⟳ next to the port list. It should appear as USB device `1a86:5722`. |
 | **Garbled picture** | Use **Screen → Reboot screen**, or plug it in again. |
 | **Animation is slow** | Full-screen motion is limited by the hardware, see [Performance](#performance). For GIFs, use the size *Smart*. |
@@ -315,14 +324,17 @@ No vendor software or driver is needed.
 |---|---|
 | **Linux** (X11, Wayland) | Yes, version 2.0. The features new in 2.1 and 2.2 have been tested on a simulated screen so far |
 | **Windows 10, 11** | Yes, version 1. Version 2 has not been tested there yet |
-| **macOS 11 or newer** | Not yet |
+| **macOS 14 or newer** | Not yet |
 
 **Devices** works best on Linux. Elsewhere it needs `adb` for Android phones or the libimobiledevice tools for iPhones, and it
 doesn't show recovery, DFU or fastboot modes.
 
 ## Build a standalone app
 
-After the first start, build on the system you want the app for:
+GitHub builds all downloads by itself when a version tag such as `v2.2.0` is pushed
+([`release.yml`](.github/workflows/release.yml)), and prepares a draft release with them.
+
+To build it yourself, start the app from the source code once, then run this on the system you want it for:
 
 ```bash
 .venv/bin/python build.py            # Windows: .venv\Scripts\python build.py
@@ -331,7 +343,7 @@ After the first start, build on the system you want the app for:
 | System | Result |
 |---|---|
 | Windows | `dist/TurmoScreen/TurmoScreen.exe` |
-| macOS | `dist/Turmo Screen.app` (unsigned: the first time, right-click it and choose Open) |
+| macOS | `dist/Turmo Screen.app` (not notarized, see the [quick start](#quick-start)) |
 | Linux | `dist/TurmoScreen/TurmoScreen` |
 
 ---
@@ -427,6 +439,7 @@ flowchart LR
 
 ```bash
 .venv/bin/python tests/run.py                  # all tests, no screen needed
+.venv/bin/python tests/packaged.py             # tries the app that build.py made
 .venv/bin/python tests/bench.py tasks          # frame rate on a simulated screen
 .venv/bin/python tests/bench.py tasks --port auto    # the same on the real one
 .venv/bin/python docs/make_screenshots.py      # makes the pictures in this file from demo data
