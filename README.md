@@ -39,21 +39,22 @@ There are 24 screens ("modes"), each with a landscape and a portrait layout.
 
 You need a [supported screen](#supported-screens). Nothing else has to be installed.
 
-**1. Download the app** from the [latest release](https://github.com/CyberDemon73/turmo-screen/releases/latest) and unpack it:
+**1. Download one file** from the [latest release](https://github.com/CyberDemon73/turmo-screen/releases/latest) and open it:
 
-| System | File | Start |
+| System | File | What to do |
 |---|---|---|
-| Windows 10, 11 | `TurmoScreen-…-windows-x64.zip` | `TurmoScreen.exe` |
-| Mac with Apple Silicon (M1 or newer), macOS 14+ | `TurmoScreen-…-macos-apple-silicon.zip` | `Turmo Screen` |
-| Mac with Intel, macOS 14+ | `TurmoScreen-…-macos-intel.zip` | `Turmo Screen` |
-| Linux, 64-bit (Ubuntu 22.04, Debian 12, Fedora 36 or newer) | `TurmoScreen-…-linux-x64.tar.gz` | `./TurmoScreen` |
+| Windows 10, 11 | `…-windows-setup.exe` | Double-click it. It needs no administrator rights |
+| Mac with Apple Silicon (M1 or newer), macOS 14+ | `…-mac-apple-silicon.dmg` | Drag the app into Applications |
+| Mac with Intel, macOS 14+ | `…-mac-intel.dmg` | Drag the app into Applications |
+| Ubuntu 22.04+, Debian 12+, Mint, Kali (64-bit) | `…-linux-debian-ubuntu.deb` | Double-click it, or run `sudo apt install ./TurmoScreen-*.deb` |
+| Other Linux, such as Fedora 36+ or Arch (64-bit) | `…-linux-other.tar.gz` | Unpack it and start `TurmoScreen`. See the permission below |
 
 **2. Allow it to run**
 
 - **Windows** may say "Windows protected your PC", because the app is not signed. Choose *More info → Run anyway*.
 - **macOS** blocks the first start, because the app is not notarized by Apple. Open *System Settings → Privacy & Security*,
   scroll down and choose *Open Anyway*.
-- **Linux** needs permission to use the screen, once. In the unpacked folder:
+- **Other Linux** needs permission to use the screen, once; the `.deb` does this by itself. In the unpacked folder:
 
   ```bash
   sudo cp 70-turmo-screen.rules /etc/udev/rules.d/
@@ -328,20 +329,21 @@ No vendor software or driver is needed.
 | **Windows 10, 11** | Yes | Yes, version 1. Version 2 not yet |
 | **macOS 14 or newer** | Yes, on macOS 15 and 26 | Not yet |
 
-The automated tests run for every release. They also start the finished app and draw every mode with it.
+The automated tests run for every release. They also install the finished download, draw every mode with it and remove it again.
 
 **Devices** works best on Linux. Elsewhere it needs `adb` for Android phones or the libimobiledevice tools for iPhones, and it
 doesn't show recovery, DFU or fastboot modes.
 
 ## Build a standalone app
 
-GitHub builds all downloads by itself when a version tag such as `v2.2.0` is pushed
+GitHub builds all downloads by itself when a version tag such as `v2.2.1` is pushed
 ([`release.yml`](.github/workflows/release.yml)), and prepares a draft release with them.
 
 To build it yourself, start the app from the source code once, then run this on the system you want it for:
 
 ```bash
 .venv/bin/python build.py            # Windows: .venv\Scripts\python build.py
+.venv/bin/python pack.py             # makes the file to share: setup file, disk image or package
 ```
 
 | System | Result |
@@ -473,7 +475,9 @@ turmo-screen/
 │   └── make_screenshots.py   # regenerates the images from demo data
 ├── linux/70-turmo-screen.rules  # udev rule for serial access
 ├── legacy/windows-powershell # the original PowerShell/C# prototypes
-├── build.py                  # PyInstaller build (.exe / .app)
+├── build.py                  # makes the app with PyInstaller
+├── pack.py                   # makes the setup file, disk image or Linux package from it
+├── windows/setup.iss         # the setup file for Windows
 ├── run.bat · run.sh · TurmoScreen.command
 └── requirements.txt
 ```
@@ -525,7 +529,7 @@ Add `HelloMode` to `MODE_CLASSES` in [`turmoscreen/modes/__init__.py`](turmoscre
 - Full-screen alert when Claude Code or opencode waits for you
 - The `turmo` command for scripts and terminals
 - New mode: Devices
-- Downloads for Windows, macOS and Linux, and a new icon
+- Installers for Windows and macOS, a package for Linux, and a new icon
 
 **2.1**
 - Tasks rebuilt as Mission Control, with plain-language entry, reminders, repeats, steps and a timer
